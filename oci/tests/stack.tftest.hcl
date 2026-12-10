@@ -196,8 +196,10 @@ run "all_modules" {
     error_message = "Every observability statement must carry the network-source condition."
   }
 
+  # tolist(): the output is a list(string) and a bare [...] is a tuple; `==` compares the
+  # types too, so the same six strings would still read as different.
   assert {
-    condition     = module.monitoring[0].event_types == ["com.oraclecloud.cloudguard.problemdetected", "com.oraclecloud.identitycontrolplane.createcompartment", "com.oraclecloud.identitycontrolplane.updatecompartment", "com.oraclecloud.identitycontrolplane.deletecompartment", "com.oraclecloud.identitycontrolplane.movecompartment", "com.oraclecloud.identitycontrolplane.recovercompartment"]
+    condition     = module.monitoring[0].event_types == tolist(["com.oraclecloud.cloudguard.problemdetected", "com.oraclecloud.identitycontrolplane.createcompartment", "com.oraclecloud.identitycontrolplane.updatecompartment", "com.oraclecloud.identitycontrolplane.deletecompartment", "com.oraclecloud.identitycontrolplane.movecompartment", "com.oraclecloud.identitycontrolplane.recovercompartment"])
     error_message = "The Events rule must forward Cloud Guard problems and the five compartment lifecycle events access scope refreshes on."
   }
 

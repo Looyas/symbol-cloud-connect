@@ -79,6 +79,7 @@ about GuardDuty and Security Hub. The CIS scan runs without it, on Resource Grap
 | `--existing-eventhub <namespace>/<rg>/<hub>` | — | Use a namespace you already run. Symbol's consumer group is created **unless it already exists**, and **no diagnostic setting** is created — yours keeps routing the Activity Log, and Symbol checks it when the code is pasted |
 | `--secret-months <1-24>` | `12` | How long each client secret is valid |
 | `--rotate finops\|observability` | — | Replace one secret; paste the new code straight away |
+| `--no-structure` | — | Do not grant `Management Group Reader` on the Tenant Root Group. Symbol then sees this subscription, not your management groups, when scoping access — see [PERMISSIONS.md](PERMISSIONS.md) |
 | `--destroy` | — | Remove everything this template created |
 | `--yes` | — | Skip the confirmation prompt |
 

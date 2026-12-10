@@ -10,8 +10,11 @@ it is the one thing a mistake in would be found only by a customer. So:
 2. Every role this template assigns is one connections-service's manual guide also grants.
    A guide that granted less would pass its own setup and fail the same preflight.
 3. The names the template creates are the names the adapter expects.
-4. No role assignment is ever made at management-group scope: azure-v1 is a
+4. No role assignment is ever made at management-group scope BY TERRAFORM: azure-v1 is a
    subscription-scoped template, and a widened scope would be invisible in the code.
+   The one grant above it -- Management Group Reader on the Tenant Root Group, for the
+   access-scope tree -- is a best-effort step of symbol-setup.sh, kept out of state on
+   purpose; section 6 pins it.
 
 This file reads the Terraform SOURCE rather than running it: `terraform test` with the
 azuread provider needs either real credentials or mocks for every Graph call, and the
@@ -22,7 +25,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -435,3 +441,225 @@ def test_the_roles_match_the_manual_guides():
     documented |= set(adapter.OBSERVABILITY_SUBSCRIPTION_ROLES)
     documented.add(adapter.EVENTHUB_ROLE)
     assert documented == EXPECTED_ROLES
+
+
+# -- 6. the cloud tree's read (access scope), outside Terraform -----------------------------
+#
+# Step 6b of symbol-setup.sh grants Management Group Reader on the Tenant Root Group, so
+# connections-service's "Cloud structure" connection can list the tenant's management
+# groups. It is the one grant above subscription scope, which is why it is NOT in the
+# Terraform (section 2 pins that) and why it may never fail the setup.
+
+STRUCTURE_ROLE = "Management Group Reader"
+SCRIPT = AZURE_DIR / "symbol-setup.sh"
+
+
+def _script() -> str:
+    return SCRIPT.read_text(encoding="utf-8")
+
+
+def _function(script: str, name: str) -> str:
+    """The body of one shell function: from `name() {` to the first `}` in column 0."""
+    start = script.index(f"\n{name}() {{")
+    return script[start:script.index("\n}\n", start) + 3]
+
+
+def _main() -> str:
+    return _function(_script(), "main")
+
+
+def test_the_grant_runs_after_the_apply_and_before_the_code():
+    """After the apply: the application must exist. Before the code: a warning printed
+    after the SECRET banner is the warning nobody reads."""
+    main = _main()
+    assert main.index("plan_and_apply") < main.index("grant_structure_read") < main.index("print_code")
+
+
+def test_the_grant_never_stops_the_setup():
+    """Everything else is connected by then; a refusal at the root group is a warning."""
+    for name in ("grant_structure_read", "revoke_structure_read", "structure_principal"):
+        body = _function(_script(), name)
+        assert "die " not in body and "exit " not in body, name
+
+
+def test_the_grant_is_read_only_and_names_a_service_principal():
+    script = _script()
+    assert f'readonly STRUCTURE_ROLE="{STRUCTURE_ROLE}"' in script
+    grant = _function(script, "grant_structure_read")
+    # The principal type skips a Graph lookup of an application created seconds ago.
+    assert "--assignee-principal-type ServicePrincipal" in grant
+    assert "--assignee-object-id" in grant
+    # Only the Tenant Root Group, whose name is the tenant id -- never a wider role.
+    assert "managementGroups/%s' \"${TENANT}\"" in _function(script, "structure_scope")
+    assert not re.search(r"--role \"(Owner|Contributor|User Access Administrator)", script)
+
+
+def test_an_existing_grant_is_success_and_a_new_principal_is_waited_for():
+    grant = _function(_script(), "grant_structure_read")
+    assert "RoleAssignmentExists" in grant
+    assert "PrincipalNotFound" in grant and 'sleep "${STRUCTURE_WAIT_SECONDS}"' in grant
+
+
+def test_no_structure_opts_out_and_is_documented():
+    script = _script()
+    assert "--no-structure) NO_STRUCTURE=\"true\"; shift ;;" in script
+    header = script.split("\nset -euo pipefail", 1)[0]
+    assert "[--no-structure]" in header and "--no-structure" in header.split("Steps:", 1)[1]
+
+
+def test_destroy_removes_the_grant_before_the_application_goes():
+    """Terraform does not own it; after the destroy it would be an orphan on the root group."""
+    destroy = _function(_script(), "destroy")
+    assert destroy.index("confirm ") < destroy.index("revoke_structure_read") \
+        < destroy.index('"${TF}" destroy')
+
+
+def test_the_principal_output_is_an_identifier_observability_first():
+    outputs = _read("outputs.tf")
+    block = outputs.split('output "structure_reader_object_id"', 1)[1].split("\noutput ", 1)[0]
+    assert "sensitive" not in block, "an object id is not a secret; the script reads it raw"
+    assert "credentials" not in block
+    assert re.search(r"local\.needs_observability_identity \? module\.identity\[0\]\."
+                     r"observability_object_id : module\.identity\[0\]\.finops_object_id", block)
+    assert "try(" in block, "a sign-in-only setup has no identity module to index"
+    # The script reads the output by that exact name.
+    assert "tf_output structure_reader_object_id" in _script()
+
+
+def test_usage_prints_the_header_and_nothing_else():
+    bash = _bash()
+    result = subprocess.run([bash, SCRIPT.name, "--help"], cwd=AZURE_DIR, capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "--no-structure" in result.stdout
+    assert "set -euo" not in result.stdout and "umask" not in result.stdout
+
+
+# Behaviour, with `az` and Terraform replaced by shell functions: the branches above are
+# the ones that only happen in a customer's directory.
+
+_HARNESS = r'''
+set -euo pipefail
+source ./lib.sh
+TENANT="11111111-2222-3333-4444-555555555555"
+sleep() { echo "SLEEP $*" >&2; }
+tf_output() { [[ "$1" == structure_reader_object_id ]] && printf '%s' "${FAKE_OID}"; }
+az() {
+  echo "AZ $*" >> az.log
+  case "${SCENARIO}" in
+    ok) [[ "$3" == list ]] && echo 1; return 0 ;;
+    exists) echo "ERROR: (RoleAssignmentExists) The role assignment already exists." >&2; return 1 ;;
+    denied) echo "ERROR: (AuthorizationFailed) does not have authorization to perform" >&2; return 1 ;;
+    late) [[ $(wc -l < az.log) -ge 3 ]] && return 0
+          echo "ERROR: (PrincipalNotFound) does not exist in the directory" >&2; return 1 ;;
+    never) echo "ERROR: (PrincipalNotFound) does not exist in the directory" >&2; return 1 ;;
+    empty) [[ "$3" == list ]] && echo 0; return 0 ;;
+    refused) return 1 ;;
+  esac
+}
+eval "${CASE_FN}"
+echo "rc=$?"
+'''
+
+OID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def _bash() -> str:
+    bash = shutil.which("bash")
+    if not bash or "system32" in bash.lower():  # WSL's launcher is not a POSIX bash here
+        pytest.skip("bash is not available")
+    return bash
+
+
+def _run(tmp_path: Path, scenario: str, function: str, *, oid: str = OID):
+    lines = _script().rstrip("\n").splitlines()
+    assert lines[-1] == 'main "$@"'
+    (tmp_path / "lib.sh").write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8",
+                                     newline="\n")
+    (tmp_path / "harness.sh").write_text(_HARNESS, encoding="utf-8", newline="\n")
+    (tmp_path / "az.log").write_text("", encoding="utf-8")
+    env = {**os.environ, "SCENARIO": scenario, "CASE_FN": function, "FAKE_OID": oid}
+    result = subprocess.run([_bash(), "harness.sh"], cwd=tmp_path, env=env,
+                            capture_output=True, text=True, timeout=60)
+    calls = (tmp_path / "az.log").read_text(encoding="utf-8").splitlines()
+    return result.stdout + re.sub(r"\x1b\[[0-9;]*m", "", result.stderr), calls
+
+
+def test_the_grant_is_made_once_at_the_root_group(tmp_path):
+    out, calls = _run(tmp_path, "ok", "grant_structure_read")
+    assert "rc=0" in out and "readable by Symbol" in out
+    assert calls == [
+        f"AZ role assignment create --assignee-object-id {OID} --assignee-principal-type "
+        f"ServicePrincipal --role {STRUCTURE_ROLE} --scope /providers/Microsoft.Management/"
+        "managementGroups/11111111-2222-3333-4444-555555555555 -o none"]
+
+
+def test_an_existing_grant_is_not_a_warning(tmp_path):
+    out, calls = _run(tmp_path, "exists", "grant_structure_read")
+    assert "rc=0" in out and "already readable" in out and "WARNING" not in out
+    assert len(calls) == 1
+
+
+def test_a_refusal_warns_with_a_command_an_administrator_can_paste(tmp_path):
+    out, calls = _run(tmp_path, "denied", "grant_structure_read")
+    assert "rc=0" in out and "WARNING" in out and "Everything else is connected" in out
+    assert len(calls) == 1, "a refusal is not retried"
+    command = out.split("again:\n", 1)[1].split("\nUntil then", 1)[0]
+    assert command.count("\\\n") == 2, "the continuation lines must paste as one command"
+    assert f"--assignee-object-id {OID}" in command and f'--role "{STRUCTURE_ROLE}"' in command
+
+
+def test_a_new_principal_is_retried_until_rbac_sees_it(tmp_path):
+    out, calls = _run(tmp_path, "late", "grant_structure_read")
+    assert "rc=0" in out and "readable by Symbol" in out and "WARNING" not in out
+    assert len(calls) == 3 and out.count("SLEEP 15") == 2
+
+
+def test_the_retries_are_bounded(tmp_path):
+    out, calls = _run(tmp_path, "never", "grant_structure_read")
+    assert "rc=0" in out and "WARNING" in out and "PrincipalNotFound" in out
+    assert len(calls) == 4 and out.count("SLEEP 15") == 3
+
+
+@pytest.mark.parametrize("function, oid", [
+    ("NO_STRUCTURE=true; grant_structure_read", OID),
+    ("grant_structure_read", ""),                # sign-in only: no application
+    ("grant_structure_read", "not-a-guid; id"),  # passed to az: checked, not trusted
+])
+def test_nothing_is_granted_when_opted_out_or_without_a_principal(tmp_path, function, oid):
+    out, calls = _run(tmp_path, "ok", function, oid=oid)
+    assert "rc=0" in out and calls == []
+
+
+def test_destroy_removes_an_existing_grant(tmp_path):
+    out, calls = _run(tmp_path, "ok", "revoke_structure_read")
+    assert "rc=0" in out and "removed" in out
+    assert [c.split()[3] for c in calls] == ["list", "delete"]
+
+
+@pytest.mark.parametrize("scenario", ["empty", "refused"])
+def test_destroy_leaves_alone_what_it_cannot_see(tmp_path, scenario):
+    out, calls = _run(tmp_path, scenario, "revoke_structure_read")
+    assert "rc=0" in out and "WARNING" not in out
+    assert [c.split()[3] for c in calls] == ["list"]
+
+
+@pytest.mark.skipif(not CONNECTIONS.exists(),
+                    reason="connections-service is not checked out next to this repository")
+def test_the_backend_reads_the_tree_with_the_application_granted():
+    """The role and the application must be the ones connections-service uses, or the
+    grant lands on an application nothing reads the tree with."""
+    fetch = (CONNECTIONS / "app" / "structure" / "fetch_azure.py").read_text(encoding="utf-8")
+    assert STRUCTURE_ROLE in fetch
+    sys.path.insert(0, str(CONNECTIONS))
+    try:
+        from app.setup.providers import azure as adapter  # noqa: PLC0415
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"connections-service is not importable here: {exc}")
+    finally:
+        sys.path.remove(str(CONNECTIONS))
+    plan = adapter.AzureAdapter().structure_plan
+    assert plan(None, {"monitoring": {}, "finops": {}}).source == "observability"
+    assert plan(None, {"security": {}}).source == "observability"
+    assert plan(None, {"finops": {}}).source == "finops"
+    assert plan(None, {"signin": {}}).source is None

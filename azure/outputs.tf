@@ -71,6 +71,19 @@ output "secret_rotation_ids" {
   value       = var.secret_rotation_ids
 }
 
+# Read back by symbol-setup.sh after the apply, to grant the access-scope tree's read
+# (Management Group Reader on the Tenant Root Group) OUTSIDE this template, which stays
+# subscription-scoped. The application is Observability, else FinOps -- the same choice
+# connections-service makes when it registers the "Cloud structure" connection. An object
+# id is an identifier, not a secret. Null for a sign-in-only setup: no application.
+output "structure_reader_object_id" {
+  description = "Service principal object id Symbol reads the tenant's management groups with, or null."
+  value       = try(
+    local.needs_observability_identity ? module.identity[0].observability_object_id : module.identity[0].finops_object_id,
+    null,
+  )
+}
+
 output "symbol_connection_summary" {
   description = "Human-readable summary of what this template configured (no secret)."
   value       = <<-EOT

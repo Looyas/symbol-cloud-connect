@@ -95,8 +95,12 @@ private, public blob access is off, and Symbol's own path uses no key.
   subscription allows five; taking someone else's would silently stop their pipeline.
 - **Share a consumer group.** `symbol-monitoring` is created even when you reuse your own
   namespace, because two readers on one group lose each other's position.
-- **Widen its scope.** Everything is scoped to the one subscription named on the command
-  line. There is no management-group assignment anywhere in this template.
+- **Widen its scope.** Everything the template grants is scoped to the one subscription
+  named on the command line. There is no management-group assignment anywhere in the
+  Terraform. The setup SCRIPT adds one read-only grant after the apply —
+  `Management Group Reader` on the Tenant Root Group, so Symbol can list management groups
+  for access scope — outside state, best effort, removed by `--destroy`, and skipped with
+  `--no-structure`. It reads the hierarchy only: no resource, cost or secret.
 
 ## Reporting
 

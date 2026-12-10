@@ -9,15 +9,16 @@
 #     --modules signin,finops,monitoring,security [--subscription <guid>] \
 #     [--location westeurope] [--existing-export <account>/<rg>/<container>/<dir>/<name>] \
 #     [--existing-eventhub <namespace>/<rg>/<hub>] \
-#     [--rotate finops|observability] [--yes]
+#     [--rotate finops|observability] [--no-structure] [--yes]
 #
 #   azure/symbol-setup.sh --destroy --org <org> [--subscription <guid>] [--yes]
 #
 # Steps: 1 environment, 2 subscription and directory, 3 the directory's app-registration
 # policy, 4 resource providers, 5 state storage + init, 6 plan / confirm / apply,
-# 7 the connection code. The code is SECRET: it carries the client secret of each
-# application Symbol will sign in as. It is printed once, for Symbol, and never written
-# to a file by this script.
+# 6b read access to the tenant's management groups for access scope (best effort; skip
+# it with --no-structure), 7 the connection code. The code is SECRET: it carries the
+# client secret of each application Symbol will sign in as. It is printed once, for
+# Symbol, and never written to a file by this script.
 set -euo pipefail
 umask 077
 
@@ -32,6 +33,12 @@ readonly STATE_CONTAINER="tfstate"
 readonly COST_API_VERSION="2025-03-01"
 #: Must match local.consumer_group in main.tf and CONSUMER_GROUP in connections-service.
 readonly CONSUMER_GROUP="symbol-monitoring"
+#: What connections-service's "Cloud structure" connection needs to list the tenant's
+#: management groups and subscriptions (app/structure/fetch_azure.py). Read-only.
+readonly STRUCTURE_ROLE="Management Group Reader"
+#: A service principal created seconds ago may not have replicated to Azure RBAC yet.
+readonly STRUCTURE_ATTEMPTS=4
+readonly STRUCTURE_WAIT_SECONDS=15
 
 # Resource providers every module needs registered. Registering one already registered
 # changes nothing.
@@ -51,6 +58,7 @@ LOCATION="westeurope"
 ROTATE=""
 DESTROY="false"
 ASSUME_YES="false"
+NO_STRUCTURE="false"
 EXISTING_EXPORT=""
 EXISTING_EVENTHUB=""
 SECRET_MONTHS="12"
@@ -82,8 +90,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The header comment above, up to its first non-comment line. Not a fixed line range:
+# '2,22p' also printed the `set` and `umask` lines, and drifted with every header edit.
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^[^#]/{/^#/p;}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 require_match() { # value regex what
@@ -136,6 +146,7 @@ parse_args() {
       --secret-months) need_value "$1" "$#"; SECRET_MONTHS="$2"; shift 2 ;;
       --rotate) need_value "$1" "$#"; ROTATE="$2"; shift 2 ;;
       --destroy) DESTROY="true"; shift ;;
+      --no-structure) NO_STRUCTURE="true"; shift ;;
       --yes) ASSUME_YES="true"; shift ;;
       -h | --help) usage; exit 0 ;;
       *) die "Unknown argument: $1" ;;
@@ -548,11 +559,135 @@ plan_and_apply() {
   (cd "${TF_DIR}" && rm -f symbol.tfplan)
 }
 
+# ---------------------------------------------------------------------------
+# Step 6b: read access to the tenant's management groups (access scope)
+#
+# Symbol lets an administrator scope roles and members to places in the cloud. To offer
+# the tenant's management groups and subscriptions as those places, the application
+# Symbol reads with -- Observability, else FinOps, the same choice connections-service
+# makes -- needs Management Group Reader on the Tenant Root Group, whose name IS the
+# tenant id. It is read-only: management groups, their hierarchy and the subscriptions
+# in them. No resource, cost or secret.
+#
+# Done here and not in Terraform, on purpose:
+#   * The template stays subscription-scoped (tests/test_code_schema.py pins it); its
+#     state then never holds a tenant-wide grant that destroying ONE subscription's
+#     connection would take away from the others.
+#   * Owner of a subscription usually holds nothing at the root group. In Terraform a
+#     refusal would fail the whole apply; here it is a warning with the exact command
+#     a directory administrator can run, and everything else is still connected.
+#
+# Best effort: this never stops the setup. Without the grant, access scope sees only the
+# subscriptions the application can already read, and Symbol says so when the code is
+# pasted.
+# ---------------------------------------------------------------------------
+
+structure_scope() {
+  printf '/providers/Microsoft.Management/managementGroups/%s' "${TENANT}"
+}
+
+#: The object id from the Terraform output, or nothing when there is none or it is not
+#: a GUID (it is passed to `az`, so it is checked rather than trusted).
+structure_principal() {
+  local principal
+  principal="$(tf_output structure_reader_object_id || true)"
+  [[ "${principal}" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] \
+    && printf '%s' "${principal}"
+  return 0
+}
+
+structure_manual_command() { # principal
+  # The continuation backslash is an argument, so no format string has to escape it.
+  printf '  az role assignment create --assignee-object-id %s %s\n' "$1" '\'
+  printf '    --assignee-principal-type ServicePrincipal --role "%s" %s\n' "${STRUCTURE_ROLE}" '\'
+  printf '    --scope %s\n' "$(structure_scope)"
+}
+
+grant_structure_read() {
+  if [[ "${NO_STRUCTURE}" == "true" ]]; then
+    note "Management groups: skipped (--no-structure). Access scope sees the subscriptions Symbol can read."
+    return 0
+  fi
+
+  local principal scope attempt output=""
+  principal="$(structure_principal)"
+  if [[ -z "${principal}" ]]; then
+    note "Management groups: no Symbol application to grant (a sign-in-only setup has none)."
+    return 0
+  fi
+  scope="$(structure_scope)"
+
+  info "Granting ${STRUCTURE_ROLE} on the Tenant Root Group (read-only, for access scope)"
+  for ((attempt = 1; attempt <= STRUCTURE_ATTEMPTS; attempt++)); do
+    # --assignee-object-id with the principal type skips a Graph lookup of an application
+    # created seconds ago, which is the usual reason this fails on a first run.
+    if output="$(az role assignment create --assignee-object-id "${principal}" \
+        --assignee-principal-type ServicePrincipal --role "${STRUCTURE_ROLE}" \
+        --scope "${scope}" -o none 2>&1)"; then
+      info "Management groups: readable by Symbol"
+      return 0
+    fi
+    case "${output}" in
+      *RoleAssignmentExists* | *"already exists"*)
+        info "Management groups: already readable by Symbol"
+        return 0 ;;
+      *PrincipalNotFound* | *"does not exist in the directory"*)
+        # Replication of the new service principal: worth waiting for.
+        if ((attempt < STRUCTURE_ATTEMPTS)); then
+          note "The new application is not visible to Azure RBAC yet; retrying in ${STRUCTURE_WAIT_SECONDS}s"
+          sleep "${STRUCTURE_WAIT_SECONDS}"
+          continue
+        fi ;;
+    esac
+    break
+  done
+
+  case "${output}" in
+    *AuthorizationFailed* | *"does not have authorization"* | *Forbidden*)
+      warn "You cannot assign roles on the Tenant Root Group, so Symbol cannot list this directory's management groups yet. Everything else is connected." ;;
+    *)
+      warn "Symbol could not be granted ${STRUCTURE_ROLE} on the Tenant Root Group. Everything else is connected."
+      # The last line of Azure's own error: what failed, without the CLI's stack noise.
+      note "Azure said: $(printf '%s' "${output}" | tail -n 1 | cut -c1-300)" ;;
+  esac
+  printf '%s\n' "A directory administrator with Owner or User Access Administrator on the Tenant Root
+Group (a Global Administrator can take it with 'Access management for Azure resources')
+can add it at any time -- nothing has to be set up again:
+$(structure_manual_command "${principal}")
+Until then, access scope sees only the subscriptions Symbol can already read." >&2
+  return 0
+}
+
+#: Before the destroy: Terraform does not own this assignment, and once the application
+#: is deleted it would linger on the root group as an orphan ("Identity not found").
+revoke_structure_read() {
+  local principal scope found
+  principal="$(structure_principal)"
+  [[ -n "${principal}" ]] || return 0
+  scope="$(structure_scope)"
+
+  # Nothing to do -- or not readable by this account, in which case it cannot have been
+  # made by this account either -- when the listing is empty or refused.
+  found="$(az role assignment list --assignee "${principal}" --role "${STRUCTURE_ROLE}" \
+    --scope "${scope}" --query 'length(@)' -o tsv 2>/dev/null || true)"
+  [[ "${found}" =~ ^[1-9][0-9]*$ ]] || return 0
+
+  info "Removing ${STRUCTURE_ROLE} on the Tenant Root Group"
+  if az role assignment delete --assignee "${principal}" --role "${STRUCTURE_ROLE}" \
+      --scope "${scope}" -o none 2>/dev/null; then
+    info "Management groups: Symbol's read removed"
+  else
+    warn "Could not remove ${STRUCTURE_ROLE} for ${principal} on $(structure_scope). A directory administrator can remove it under Management groups > Tenant Root Group > Access control (IAM)."
+  fi
+  return 0
+}
+
 destroy() {
   warn "This removes the Symbol applications, their secrets, the role assignments, and the export and Event Hub this template created in subscription ${SUBSCRIPTION}."
   if ! confirm "Destroy everything Symbol Cloud Connect created?"; then
     die "Cancelled. Nothing was removed."
   fi
+  revoke_structure_read
   info "Destroying"
   (cd "${TF_DIR}" && "${TF}" destroy -input=false -auto-approve -var-file="${VAR_FILE}") \
     || die "terraform destroy failed."
@@ -604,6 +739,7 @@ main() {
   ensure_state "true"
   write_var_file
   plan_and_apply
+  grant_structure_read
   print_code
 }
 

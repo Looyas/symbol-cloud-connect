@@ -33,6 +33,17 @@ once, from the link Symbol shows after the code is accepted. This is not somethi
 template can do, and not something you need before running it: the setup completes, and
 the sign-in check stays red until the consent is granted.
 
+### Optional: on the Tenant Root Group (access scope)
+
+**Owner** or **User Access Administrator** on the **Tenant Root Group**, to let Symbol list
+your management groups (see §2, *Cloud structure*). Owner of a subscription does not
+include it. A Global Administrator can take it with *Microsoft Entra ID → Properties →
+Access management for Azure resources*.
+
+Without it nothing fails: the script warns, prints the one command a directory
+administrator can run later, and everything else is connected. `--no-structure` skips the
+step altogether.
+
 ## 2. What Symbol gets
 
 Two applications in **your** directory, which **you own**. Both are read-only, and neither
@@ -65,6 +76,20 @@ share, or let the setup make its own.
 
 All four are built-in Azure roles. None of them can change anything.
 
+### Cloud structure (access scope) — best effort, outside Terraform
+
+| Role | Scope | Held by | Why |
+|---|---|---|---|
+| `Management Group Reader` | the **Tenant Root Group** (its name is the tenant id) | `Symbol Observability`, else `Symbol Finops` | Lists your management groups and the subscriptions in them, so an administrator in Symbol can scope roles and members to them |
+
+Read-only, and only the hierarchy: no resource, no cost, no secret. It is the one grant
+above subscription scope, which is why the **script** makes it after the apply and
+Terraform does not — destroying one subscription's connection must not take it away from
+another's state, and a refusal at the root group must not fail an apply that has already
+connected everything else. `--destroy` removes it before deleting the application. It is
+not granted with `--no-structure`, for a sign-in-only setup, or when you may not assign
+roles at the root group (the script then prints the command to run later).
+
 ## 3. What writes INTO the Event Hub
 
 Azure Monitor, using the namespace's own `RootManageSharedAccessKey` SAS rule. That
@@ -88,4 +113,7 @@ Registering one that is already registered changes nothing.
 - **No write role**, anywhere.
 - **No Defender plan is enabled.** `Microsoft.Security/pricings` is billed per resource per
   month; Defender is read where you already run it and turned on never.
-- **No management group scope.** Everything is scoped to the one subscription you named.
+- **No management group scope in the template.** Everything Terraform grants is scoped to
+  the one subscription you named. The single exception is the optional, read-only
+  `Management Group Reader` above, which the script grants outside Terraform and
+  `--no-structure` skips.

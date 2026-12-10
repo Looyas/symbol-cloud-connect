@@ -3,6 +3,32 @@
 All notable changes to the Azure template. Versions are `azure-vMAJOR.MINOR.PATCH` and a
 release is immutable: a published tag is never moved, and the registry pins its commit.
 
+## Unreleased (azure-v1.1.0)
+
+### Added
+
+- **Read access to the tenant's management groups, for access scope.** After the apply,
+  `symbol-setup.sh` grants `Management Group Reader` on the Tenant Root Group to the
+  application Symbol reads the cloud tree with — `Symbol Observability`, else
+  `Symbol Finops`, the same choice connections-service makes when the guided setup
+  registers the "Cloud structure" connection. Best effort: an administrator who may not
+  assign roles at the root group gets a warning and the exact command to run later, and
+  the setup carries on. A new principal not yet visible to Azure RBAC is retried (4 tries,
+  15 s apart); an assignment that already exists is success.
+- **`--no-structure`** skips that step.
+- **`structure_reader_object_id`** output (an identifier, not a secret): the application
+  the script grants.
+
+### Changed
+
+- **`--destroy` removes the root-group grant first**, while the application still exists;
+  Terraform does not own it, and afterwards it would linger as an orphaned assignment.
+- **`--help` prints the header comment and nothing else.** It printed a fixed line range,
+  which had drifted to include `set -euo pipefail` and `umask 077`.
+
+The Terraform itself is unchanged in scope: still no management-group assignment, still
+pinned by `tests/test_code_schema.py`.
+
 ## [azure-v1.0.5] — 2026-11-11
 
 ### Fixed

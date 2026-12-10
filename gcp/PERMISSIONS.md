@@ -36,6 +36,7 @@ least-privilege alternative.
 | finops | `roles/billing.viewer` on the billing account (optional) | Only to show the billing account in the summary; detection works from the table name without it |
 | monitoring | `roles/pubsub.admin` | Topics, subscriptions, their IAM members |
 | monitoring | `roles/logging.configWriter` (at the scope: project, folder or organisation) | Create the `symbol-audit-sink` |
+| monitoring only, folder or organisation scope | `roles/resourcemanager.folderIamAdmin` / `roles/resourcemanager.organizationAdmin` (or any role with `*.setIamPolicy` at the scope) | Grant `roles/browser` at the scope to `symbol-observability` |
 | monitoring + `--scc` | `roles/securitycenter.notificationConfigEditor` on the organisation | Create the SCC notification config |
 
 ### Per scope
@@ -100,6 +101,7 @@ recommenders only.
 |---|---|---|
 | `roles/pubsub.subscriber` | subscription `symbol-monitoring-sub` | Consume audit-log events (StreamingPull, ack) - monitoring-service |
 | `roles/pubsub.subscriber` | subscription `symbol-scc-sub` (`--scc` only) | Consume SCC findings |
+| `roles/browser` | the folder or organisation (`--scope folder:`/`organization:`, and only when neither FinOps nor Security is set up) | Names and ids of the folders and projects below the scope, for the access scope's "Cloud structure" connection. With FinOps, `symbol-finops` reads them (its `roles/browser`); with Security, the observability identity's `roles/viewer` does |
 
 Grants to Google-managed service agents (not to Symbol):
 

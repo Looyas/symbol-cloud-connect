@@ -4,6 +4,22 @@ Template versions follow `gcp-v<MAJOR>.<MINOR>.<PATCH>` (git tags; Symbol pins t
 commit). Releases are immutable. Any change to a granted role is listed under
 **Permissions**.
 
+## Unreleased (gcp-v2.1.0)
+
+### Permissions
+- **monitoring** (folder or organisation scope, without FinOps and without Security):
+  `roles/browser` at the scope for the observability identity, and
+  `cloudresourcemanager.googleapis.com` enabled on the project. Names and ids of the
+  folders and projects below the scope only. Symbol reads them for the access scope's
+  "Cloud structure" connection, which the guided setup now registers beside the
+  identities. With FinOps (`roles/browser` already) or Security (`roles/viewer`) nothing
+  is added. Project scope: nothing is added (there is no hierarchy above one project).
+
+### Monitoring
+- No change to the sink: on a folder or organisation scope it already routes Resource
+  Manager's audit entries (`CreateProject`, `MoveProject`, `CreateFolder`, ...), and
+  monitoring-service now asks for a tree refresh when it sees one.
+
 ## gcp-v2.0.2
 
 ### Fixed

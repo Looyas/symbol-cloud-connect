@@ -4,7 +4,10 @@
 #   Cloud Audit Logs --(sink symbol-audit-sink)--> topic symbol-monitoring --> symbol-monitoring-sub
 #   SCC findings ----(notification symbol-scc)---> topic symbol-scc        --> symbol-scc-sub
 #
-# The observability identity only gets roles/pubsub.subscriber on the subscriptions.
+# The observability identity only gets roles/pubsub.subscriber on the subscriptions,
+# and -- folder or organisation scope, when no other module gives it or symbol-finops a
+# role that browses the hierarchy -- roles/browser on that scope, for the access scope's
+# "Cloud structure" connection (names of folders and projects, nothing else).
 # The sink and SCC write with Google-managed service agents granted publisher on the
 # topics; no Symbol identity can publish.
 
@@ -49,10 +52,20 @@ variable "enable_scc" {
   description = "Create the SCC notification config, topic and subscription."
 }
 
+variable "grant_hierarchy_browser" {
+  type        = bool
+  default     = false
+  description = "Grant roles/browser on the folder or organisation scope to the observability identity (no other module gives a Symbol identity a role that reads the hierarchy)."
+}
+
 locals {
+  browse_hierarchy = var.grant_hierarchy_browser && var.scope_type != "project"
+
   services = toset(concat(
     ["pubsub.googleapis.com", "logging.googleapis.com"],
     var.enable_scc ? ["securitycenter.googleapis.com"] : [],
+    # A key-mode service account bills Resource Manager calls to its own project.
+    local.browse_hierarchy ? ["cloudresourcemanager.googleapis.com"] : [],
   ))
 
   # Admin Activity, Data Access, System Event and Policy Denied audit logs.
@@ -159,6 +172,27 @@ resource "google_pubsub_subscription_iam_member" "monitoring" {
 }
 
 ###############################################################################
+# The hierarchy, for the access scope's "Cloud structure" connection: names and ids of
+# the folders and projects below the scope (resourcemanager.*.get / list).
+###############################################################################
+
+resource "google_folder_iam_member" "browser" {
+  count = local.browse_hierarchy && var.scope_type == "folder" ? 1 : 0
+
+  folder = "folders/${var.scope_id}"
+  role   = "roles/browser"
+  member = var.member
+}
+
+resource "google_organization_iam_member" "browser" {
+  count = local.browse_hierarchy && var.scope_type == "organization" ? 1 : 0
+
+  org_id = var.scope_id
+  role   = "roles/browser"
+  member = var.member
+}
+
+###############################################################################
 # Security Command Center findings (optional, organisation scope). SCC API v2
 # resource (the v1 google_scc_notification_config targets the older v1 API).
 ###############################################################################
@@ -253,12 +287,14 @@ output "sink" {
 }
 
 output "iam_grants" {
-  description = "Every Pub/Sub grant: target, role, member."
+  description = "Every grant: target, role, member (Pub/Sub, and roles/browser on the scope)."
   value = concat(
     [{ target = "topics/${google_pubsub_topic_iam_member.sink_publisher.topic}", role = google_pubsub_topic_iam_member.sink_publisher.role, member = google_pubsub_topic_iam_member.sink_publisher.member }],
     [{ target = "subscriptions/${google_pubsub_subscription_iam_member.monitoring.subscription}", role = google_pubsub_subscription_iam_member.monitoring.role, member = google_pubsub_subscription_iam_member.monitoring.member }],
     [for g in google_pubsub_topic_iam_member.scc_publisher : { target = "topics/${g.topic}", role = g.role, member = g.member }],
     [for g in google_pubsub_subscription_iam_member.scc : { target = "subscriptions/${g.subscription}", role = g.role, member = g.member }],
+    [for g in google_folder_iam_member.browser : { target = g.folder, role = g.role, member = g.member }],
+    [for g in google_organization_iam_member.browser : { target = "organizations/${g.org_id}", role = g.role, member = g.member }],
   )
 }
 

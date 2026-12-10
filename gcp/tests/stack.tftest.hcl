@@ -381,6 +381,11 @@ run "monitoring_only_no_finops_identity" {
   }
 
   assert {
+    condition     = length([for g in module.monitoring[0].iam_grants : g if g.role == "roles/browser"]) == 0
+    error_message = "Project scope: no hierarchy to browse, no roles/browser."
+  }
+
+  assert {
     condition     = jsondecode(base64decode(format("%s%s", replace(replace(trimprefix(nonsensitive(output.symbol_connection_code), "SYMBOL-GCP-2."), "-", "+"), "_", "/"), substr("===", 0, (4 - length(trimprefix(nonsensitive(output.symbol_connection_code), "SYMBOL-GCP-2.")) % 4) % 4)))).key.finops == null && jsondecode(base64decode(format("%s%s", replace(replace(trimprefix(nonsensitive(output.symbol_connection_code), "SYMBOL-GCP-2."), "-", "+"), "_", "/"), substr("===", 0, (4 - length(trimprefix(nonsensitive(output.symbol_connection_code), "SYMBOL-GCP-2.")) % 4) % 4)))).key.observability.key_id == "fedcba9876543210fedcba9876543210fedcba98"
     error_message = "Monitoring-only code: no FinOps key, the observability key."
   }
@@ -491,6 +496,49 @@ run "folder_scope_sink" {
   assert {
     condition     = length([for g in module.finops[0].iam_grants : g if g.target == "folders/555"]) == 5
     error_message = "Folder scope: FinOps scope grants on the folder."
+  }
+
+  assert {
+    condition     = length([for g in module.monitoring[0].iam_grants : g if g.role == "roles/browser"]) == 0
+    error_message = "With FinOps, symbol-finops browses the hierarchy: no roles/browser for observability."
+  }
+}
+
+run "monitoring_only_folder_scope_browses_the_hierarchy" {
+  command = plan
+
+  variables {
+    enable_finops     = false
+    enable_security   = false
+    create_focus_view = false
+    scope_type        = "folder"
+    scope_id          = "555"
+  }
+
+  assert {
+    condition = [for g in module.monitoring[0].iam_grants : g if g.role == "roles/browser"] == [
+      { target = "folders/555", role = "roles/browser", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
+    ]
+    error_message = "Monitoring only, folder scope: roles/browser on the folder for the access-scope tree, and nothing wider."
+  }
+}
+
+run "monitoring_only_organization_scope_browses_the_hierarchy" {
+  command = plan
+
+  variables {
+    enable_finops     = false
+    enable_security   = false
+    create_focus_view = false
+    scope_type        = "organization"
+    scope_id          = "987654321"
+  }
+
+  assert {
+    condition = [for g in module.monitoring[0].iam_grants : g if g.role == "roles/browser"] == [
+      { target = "organizations/987654321", role = "roles/browser", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
+    ]
+    error_message = "Monitoring only, organisation scope: roles/browser on the organisation."
   }
 }
 

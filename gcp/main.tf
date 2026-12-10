@@ -155,6 +155,8 @@ module "monitoring" {
   scope_id        = local.scope_id
   organization_id = var.organization_id
   enable_scc      = var.enable_scc
+  # symbol-finops (roles/browser) or security's roles/viewer already read the hierarchy.
+  grant_hierarchy_browser = !var.enable_finops && !var.enable_security
 }
 
 module "security" {

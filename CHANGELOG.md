@@ -4,6 +4,27 @@ Template versions follow `oci-v<MAJOR>.<MINOR>.<PATCH>`. Releases are immutable;
 publishes `symbol-oci-stack-vX.Y.Z.zip` and its SHA-256. Any change to a policy statement
 is listed here under **Permissions**.
 
+## Unreleased (oci-v1.1.0)
+
+### Added
+- **monitoring**: the Events rule also forwards the compartment lifecycle events
+  (`com.oraclecloud.identitycontrolplane.` `createcompartment`, `updatecompartment`,
+  `deletecompartment`, `movecompartment`, `recovercompartment`). Symbol re-reads the
+  compartment tree used by access scope a minute after one arrives, instead of waiting
+  for the six-hourly refresh. They are notifications naming the compartment, and rare.
+- Output `event_types` of the monitoring module (pinned by `tests/stack.tftest.hcl`).
+
+### Notes
+- IAM emits these in the **home region** only: a stack applied in another region never
+  receives them, and the tree is refreshed on schedule as before.
+- The five names follow Oracle's documented `identitycontrolplane.<operation>` pattern
+  but were not confirmed from the docs: **check them under Events > Rules > Identity in a
+  real tenancy before tagging.** A wrong name only never matches.
+
+### Permissions
+- No change. `symbol-events-policy` already lets the Events service push to the stream,
+  whatever the event type.
+
 ## oci-v1.0.4
 
 ### Fixed

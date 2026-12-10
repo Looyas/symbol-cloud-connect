@@ -299,7 +299,7 @@ variable "scan_compartment_id" {
 variable "extra_event_types" {
   type        = list(string)
   default     = []
-  description = "Additional OCI event types to forward to the monitoring stream, besides com.oraclecloud.cloudguard.problemdetected."
+  description = "Additional OCI event types to forward to the monitoring stream, besides com.oraclecloud.cloudguard.problemdetected and the compartment lifecycle events (create, update, delete, move, recover)."
 
   validation {
     condition     = alltrue([for e in var.extra_event_types : can(regex("^com\\.oraclecloud\\.[a-z0-9]+(\\.[a-z0-9_-]+)+$", e))])

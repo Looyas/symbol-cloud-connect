@@ -54,9 +54,36 @@ variable "freeform_tags" {
 }
 
 locals {
-  scope         = var.compartment_id == var.tenancy_ocid ? "tenancy" : "compartment id ${var.compartment_id}"
-  target_name   = "symbol-cloud-guard-root"
-  event_types   = distinct(concat(["com.oraclecloud.cloudguard.problemdetected"], var.extra_event_types))
+  scope       = var.compartment_id == var.tenancy_ocid ? "tenancy" : "compartment id ${var.compartment_id}"
+  target_name = "symbol-cloud-guard-root"
+
+  # Compartment lifecycle, for access scope: Symbol's monitoring-service sees one of these
+  # and asks connections-service to re-read the compartment tree, instead of waiting for
+  # the six-hourly refresh. Notifications only -- the event names the compartment; it
+  # carries no resource data -- and rare. Must match the OCI table of
+  # monitoring-service's app/structure/classify.py and STRUCTURE_EVENT_TYPES in
+  # connections-service's app/setup/manual_guide.py.
+  #
+  # IAM is a home-region service: these are emitted in the HOME region only, so a stack
+  # applied in another region never receives them and the tree is refreshed on schedule.
+  #
+  # TO CONFIRM in a real tenancy before release (Events > Rules > Identity lists them):
+  # the names follow Oracle's documented com.oraclecloud.identitycontrolplane.<operation>
+  # pattern (creategroup, createuser, ...), but the compartment rows could not be read
+  # from the docs. A name OCI never emits only never matches -- the refresh then falls
+  # back to the schedule; nothing else depends on it.
+  structure_event_types = [
+    "com.oraclecloud.identitycontrolplane.createcompartment",
+    "com.oraclecloud.identitycontrolplane.updatecompartment",
+    "com.oraclecloud.identitycontrolplane.deletecompartment",
+    "com.oraclecloud.identitycontrolplane.movecompartment",
+    "com.oraclecloud.identitycontrolplane.recovercompartment",
+  ]
+  event_types = distinct(concat(
+    ["com.oraclecloud.cloudguard.problemdetected"],
+    local.structure_event_types,
+    var.extra_event_types,
+  ))
   oracle_owner  = "ORACLE"
   active_states = ["ACTIVE"]
 }
@@ -108,7 +135,7 @@ resource "oci_identity_policy" "events" {
 resource "oci_events_rule" "this" {
   compartment_id = var.tenancy_ocid
   display_name   = "symbol-monitoring-rule"
-  description    = "Forwards Cloud Guard problems to the Symbol monitoring stream."
+  description    = "Forwards Cloud Guard problems and compartment changes to the Symbol monitoring stream."
   is_enabled     = true
   condition      = jsonencode({ eventType = local.event_types })
   freeform_tags  = var.freeform_tags
@@ -279,6 +306,11 @@ output "cloud_guard_status" {
 output "cloud_guard_reporting_region" {
   description = "Cloud Guard reporting region (null when Cloud Guard is disabled)."
   value       = local.cloud_guard_region
+}
+
+output "event_types" {
+  description = "Event types the Events rule forwards to the stream."
+  value       = local.event_types
 }
 
 output "cloud_guard_managed_by_symbol" {

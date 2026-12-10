@@ -9,7 +9,7 @@ certificates and egress IPs. Only identifiers come out: the **connection code**.
 |---|---|---|
 | `signin` | Confidential app **Symbol Integration** (no admin role) and Identity Propagation Trust **Symbol-Trust** in the identity domain you choose | Users sign in to Symbol with their OCI account and act with **their own** OCI permissions |
 | `finops` | Service user and group `symbol-finops`, an API key (public half from Symbol), policy `symbol-finops-policy` | Cost reports, inventory, Cloud Advisor recommendations |
-| `monitoring` | Stream pool, stream and Events rule `symbol-monitoring-*`, policy `symbol-events-policy`, Cloud Guard **only if it is not already in use** | Cloud Guard problems in Symbol |
+| `monitoring` | Stream pool, stream and Events rule `symbol-monitoring-*`, policy `symbol-events-policy`, Cloud Guard **only if it is not already in use** | Cloud Guard problems in Symbol; compartment changes refresh access scope's tree |
 | `security` | Read/inspect statements for `symbol-observability` | CIS security scan |
 
 Service identities (`symbol-finops`, `symbol-observability`) are **API-key-only users** in your

@@ -197,6 +197,11 @@ run "all_modules" {
   }
 
   assert {
+    condition     = module.monitoring[0].event_types == ["com.oraclecloud.cloudguard.problemdetected", "com.oraclecloud.identitycontrolplane.createcompartment", "com.oraclecloud.identitycontrolplane.updatecompartment", "com.oraclecloud.identitycontrolplane.deletecompartment", "com.oraclecloud.identitycontrolplane.movecompartment", "com.oraclecloud.identitycontrolplane.recovercompartment"]
+    error_message = "The Events rule must forward Cloud Guard problems and the five compartment lifecycle events access scope refreshes on."
+  }
+
+  assert {
     condition     = length(module.observability[0].policy_statements) == 17
     error_message = "Observability policy must have 2 monitoring + 16 security statements, deduplicated (read cloud-guard-family once)."
   }

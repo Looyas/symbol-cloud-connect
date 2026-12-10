@@ -5,6 +5,22 @@ publishes `aws/aws-vX.Y.Z/symbol-aws-stack.yaml` and
 `aws/aws-vX.Y.Z/symbol-aws-regional-forwarder.yaml` on Symbol's S3 bucket, with their
 SHA-256. Any change to a permission is listed here under **Permissions**.
 
+## Unreleased (aws-v1.1.0)
+
+### Permissions
+- **finops**: `organizations:ListRoots`, `organizations:ListOrganizationalUnitsForParent`
+  and `organizations:ListAccountsForParent` on the FinOps role (Resource `*`, same egress
+  condition). Names and ids of the organisation's root, OUs and accounts only. Symbol reads
+  them with this role for the access scope's "Cloud structure" connection, which the
+  guided setup now registers beside FinOps. Outside the management account (or the
+  delegated administrator) AWS refuses them, and the setup completes with a flat list of
+  accounts as before.
+
+### Monitoring
+- No change to the rule: AWS Organizations calls (`MoveAccount`, `CreateOrganizationalUnit`,
+  ...) already match "AWS API Call via CloudTrail" when the stack runs in the management
+  account, and monitoring-service now asks for a tree refresh when it sees one.
+
 ## aws-v1.0.0
 
 First release.

@@ -42,6 +42,7 @@ Identity Center permission sets.
 | `tag:GetResources` + `<IP>` | `*` | Tags for cost allocation (no resource-level permission) |
 | `cost-optimization-hub:ListEnrollmentStatuses`, `ListRecommendations`, `GetRecommendation` + `<IP>` | `*` | Rightsizing and savings recommendations, enrollment check (no resource-level permission) |
 | `organizations:ListAccounts`, `organizations:DescribeOrganization` + `<IP>` | `*` | Account names for member accounts (no resource-level permission) |
+| `organizations:ListRoots`, `organizations:ListOrganizationalUnitsForParent`, `organizations:ListAccountsForParent` + `<IP>` | `*` | The organisation's tree (root, OUs, the accounts in each), names and ids only, for the access scope's "Cloud structure" connection. Answered only in the management account or by the delegated administrator (no resource-level permission) |
 | `ec2:DescribeRegions` + `<IP>` | `*` | Regions to inventory (no resource-level permission) |
 | `kms:Decrypt` with `kms:ViaService = s3.*.amazonaws.com` + `<IP>` (only if `ExportBucketKmsKeyArn` is set) | that key | Read an SSE-KMS export, through S3 only |
 

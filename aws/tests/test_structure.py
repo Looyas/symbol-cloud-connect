@@ -19,6 +19,9 @@ STAR_RESOURCE_ACTIONS = {
     "cost-optimization-hub:GetRecommendation",
     "organizations:ListAccounts",
     "organizations:DescribeOrganization",
+    "organizations:ListRoots",
+    "organizations:ListOrganizationalUnitsForParent",
+    "organizations:ListAccountsForParent",
     "ec2:DescribeRegions",
 }
 

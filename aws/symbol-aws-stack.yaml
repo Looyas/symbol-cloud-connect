@@ -744,6 +744,13 @@ Resources:
                   - cost-optimization-hub:GetRecommendation
                   - organizations:ListAccounts
                   - organizations:DescribeOrganization
+                  # The organisation's tree, names and ids only: the access scope's
+                  # "Cloud structure" connection reads it with this role (OUs and the
+                  # accounts in each). Answered only in the management account or by the
+                  # delegated administrator; refused, harmlessly, anywhere else.
+                  - organizations:ListRoots
+                  - organizations:ListOrganizationalUnitsForParent
+                  - organizations:ListAccountsForParent
                   - ec2:DescribeRegions
                 # None of these actions supports resource-level permissions (see PERMISSIONS.md).
                 Resource: "*"

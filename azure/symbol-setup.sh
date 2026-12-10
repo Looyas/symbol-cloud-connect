@@ -598,8 +598,9 @@ structure_principal() {
 
 structure_manual_command() { # principal
   # The continuation backslash is an argument, so no format string has to escape it.
-  printf '  az role assignment create --assignee-object-id %s %s\n' "$1" '\'
-  printf '    --assignee-principal-type ServicePrincipal --role "%s" %s\n' "${STRUCTURE_ROLE}" '\'
+  # "\\" and not '\': shellcheck reads a lone '\' as a botched quote escape (SC1003).
+  printf '  az role assignment create --assignee-object-id %s %s\n' "$1" "\\"
+  printf '    --assignee-principal-type ServicePrincipal --role "%s" %s\n' "${STRUCTURE_ROLE}" "\\"
   printf '    --scope %s\n' "$(structure_scope)"
 }
 

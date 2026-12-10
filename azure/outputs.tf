@@ -78,7 +78,7 @@ output "secret_rotation_ids" {
 # id is an identifier, not a secret. Null for a sign-in-only setup: no application.
 output "structure_reader_object_id" {
   description = "Service principal object id Symbol reads the tenant's management groups with, or null."
-  value       = try(
+  value = try(
     local.needs_observability_identity ? module.identity[0].observability_object_id : module.identity[0].finops_object_id,
     null,
   )

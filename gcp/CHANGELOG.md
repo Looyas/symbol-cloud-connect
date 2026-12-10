@@ -4,7 +4,7 @@ Template versions follow `gcp-v<MAJOR>.<MINOR>.<PATCH>` (git tags; Symbol pins t
 commit). Releases are immutable. Any change to a granted role is listed under
 **Permissions**.
 
-## Unreleased (gcp-v2.1.0)
+## gcp-v2.1.0
 
 ### Permissions
 - **monitoring** (folder or organisation scope, without FinOps and without Security):

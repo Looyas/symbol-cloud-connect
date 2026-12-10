@@ -4,7 +4,7 @@ Template versions follow `oci-v<MAJOR>.<MINOR>.<PATCH>`. Releases are immutable;
 publishes `symbol-oci-stack-vX.Y.Z.zip` and its SHA-256. Any change to a policy statement
 is listed here under **Permissions**.
 
-## Unreleased (oci-v1.1.0)
+## oci-v1.1.0
 
 ### Added
 - **monitoring**: the Events rule also forwards the compartment lifecycle events

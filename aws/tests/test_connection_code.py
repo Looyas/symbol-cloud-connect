@@ -118,7 +118,7 @@ def test_connection_code_matches_contract(stack, modules, finops_variant, signin
         assert isinstance(data[key], str)
     assert data["org"] == SYMBOL_PARAMS["SymbolOrgId"]
     assert data["session"] == SYMBOL_PARAMS["SetupSessionId"]
-    assert data["template"] == "aws-v1.0.0"
+    assert data["template"] == "aws-v1.1.0"
     assert re.fullmatch(r"\d{12}", data["account"])
     assert data["partition"] in ("aws", "aws-cn", "aws-us-gov")
     assert data["region"] == "us-east-1"

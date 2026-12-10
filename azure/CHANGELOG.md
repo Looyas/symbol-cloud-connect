@@ -3,7 +3,7 @@
 All notable changes to the Azure template. Versions are `azure-vMAJOR.MINOR.PATCH` and a
 release is immutable: a published tag is never moved, and the registry pins its commit.
 
-## Unreleased (azure-v1.1.0)
+## [azure-v1.1.0] — 2026-12-10
 
 ### Added
 

@@ -50,7 +50,7 @@ FOCUS_1_0_AWS_COLUMNS = {
 }
 
 CONTRACT_PARAMETERS = {
-    "SymbolOrgId": None, "SetupSessionId": None, "TemplateVersion": "aws-v1.0.0",
+    "SymbolOrgId": None, "SetupSessionId": None, "TemplateVersion": "aws-v1.1.0",
     "SymbolPrincipalArn": None, "ExternalId": None, "SymbolEgressCidrs": "",
     "EnableSignin": "true", "EnableFinops": "true", "EnableMonitoring": "true",
     "EnableSecurity": "true", "IdentityCenterRegion": "", "IdentityCenterStartUrl": "",

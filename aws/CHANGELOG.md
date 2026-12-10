@@ -5,7 +5,7 @@ publishes `aws/aws-vX.Y.Z/symbol-aws-stack.yaml` and
 `aws/aws-vX.Y.Z/symbol-aws-regional-forwarder.yaml` on Symbol's S3 bucket, with their
 SHA-256. Any change to a permission is listed here under **Permissions**.
 
-## Unreleased (aws-v1.1.0)
+## aws-v1.1.0
 
 ### Permissions
 - **finops**: `organizations:ListRoots`, `organizations:ListOrganizationalUnitsForParent`

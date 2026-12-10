@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Symbol Cloud Connect for AWS (aws-v1.0.0) - regional event forwarder. Forwards this Region's
+  Symbol Cloud Connect for AWS (aws-v1.1.0) - regional event forwarder. Forwards this Region's
   CloudTrail, GuardDuty, Security Hub and Config events to the us-east-1 default event bus,
   where the Symbol stack's rule delivers them to Symbol's queue. Launch once per Region you
-  use (not in us-east-1). Source: https://github.com/Looyas/symbol-cloud-connect/tree/aws-v1.0.0/aws
+  use (not in us-east-1). Source: https://github.com/Looyas/symbol-cloud-connect/tree/aws-v1.1.0/aws
 
 Metadata:
   AWS::CloudFormation::Interface:

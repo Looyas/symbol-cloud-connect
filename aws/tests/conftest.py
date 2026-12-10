@@ -22,7 +22,7 @@ def forwarder():
 SYMBOL_PARAMS = {
     "SymbolOrgId": "2",
     "SetupSessionId": "0b8f9a7e-3c2d-4e1f-9a8b-7c6d5e4f3a2b",
-    "TemplateVersion": "aws-v1.0.0",
+    "TemplateVersion": "aws-v1.1.0",
     "SymbolPrincipalArn": "arn:aws:iam::999988887777:role/symbol-cloud-connector",
     "ExternalId": "kq3V9x_Zt0-YbLwPq7RmN2sA8dFgHjK4lE6cU1oI",
     "SymbolEgressCidrs": "196.203.252.10/32,2001:db8::/48",

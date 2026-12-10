@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Symbol Cloud Connect for AWS (aws-v1.0.0). Creates read-only IAM roles that Symbol assumes
+  Symbol Cloud Connect for AWS (aws-v1.1.0). Creates read-only IAM roles that Symbol assumes
   with an ExternalId, an optional FOCUS 1.0 Data Export, and an EventBridge-to-SQS monitoring
   pipe. Launch in us-east-1, in the management (payer) account. Source:
-  https://github.com/Looyas/symbol-cloud-connect/tree/aws-v1.0.0/aws
+  https://github.com/Looyas/symbol-cloud-connect/tree/aws-v1.1.0/aws
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -94,7 +94,7 @@ Parameters:
     Description: "The Symbol setup session this stack answers. Filled in by Symbol - do not change."
   TemplateVersion:
     Type: String
-    Default: aws-v1.0.0
+    Default: aws-v1.1.0
     AllowedPattern: "^aws-v\\d+\\.\\d+\\.\\d+$"
     ConstraintDescription: "aws-vX.Y.Z"
     Description: "Version of this template. Must match the file you launched - do not change."

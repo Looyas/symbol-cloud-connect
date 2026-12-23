@@ -25,7 +25,9 @@ with the ExternalId, from its egress IPs ->  1-hour sessions; permissions apply 
   ExternalId.
 - **No standing admin access.** Both roles are read-only (the only "write" is deleting
   messages from Symbol's own queue, which is how a queue is read). Sign-in uses your users'
-  own IAM Identity Center permission sets; the stack grants them nothing.
+  own IAM Identity Center permission sets; the stack grants them nothing. The Cost
+  Optimization Hub opt-in is done by a function in your account, with its own role that
+  Symbol cannot assume; `EnableCostOptimizationHub = false` leaves it out.
 
 ## The ExternalId
 

@@ -73,7 +73,9 @@ def build(stack, modules, finops_variant="created", signin_variant="discovered",
     signin_params, discovery = SIGNIN_VARIANTS[signin_variant]
     params.update(signin_params)
     params.update(overrides)
-    attributes = {"IdentityCenterDiscovery": discovery} if discovery else {}
+    attributes = {"CostHubEnrolment": {"Status": "turned on for the organisation"}}
+    if discovery:
+        attributes["IdentityCenterDiscovery"] = discovery
     return cfn.Evaluator(stack, params, attributes=attributes)
 
 
@@ -118,7 +120,7 @@ def test_connection_code_matches_contract(stack, modules, finops_variant, signin
         assert isinstance(data[key], str)
     assert data["org"] == SYMBOL_PARAMS["SymbolOrgId"]
     assert data["session"] == SYMBOL_PARAMS["SetupSessionId"]
-    assert data["template"] == "aws-v1.1.0"
+    assert data["template"] == "aws-v1.2.0"
     assert re.fullmatch(r"\d{12}", data["account"])
     assert data["partition"] in ("aws", "aws-cn", "aws-us-gov")
     assert data["region"] == "us-east-1"
@@ -258,7 +260,8 @@ def test_worst_case_code_size(stack):
     """Longest org id, all modules, the longest discovery problem text."""
     long_problem = {**NOT_FOUND, "Problem": "x" * 300}
     params = dict(SYMBOL_PARAMS, SymbolOrgId="o" * 44)
-    ev = cfn.Evaluator(stack, params, attributes={"IdentityCenterDiscovery": long_problem})
+    ev = cfn.Evaluator(stack, params, attributes={
+        "IdentityCenterDiscovery": long_problem, "CostHubEnrolment": {"Status": "x" * 300}})
     code = render_outputs(ev, stack)["SymbolConnectionCode"]
     assert len(code) <= 4096
     assert cfn.decode_connection_code(code)["org"] == "o" * 44

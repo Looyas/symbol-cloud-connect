@@ -10,7 +10,7 @@ Symbol's egress IPs. Only identifiers come out: the **connection code**.
 | `signin` | Nothing that grants access. A read-only function (`SymbolIdcDiscovery-<org>`) finds your IAM Identity Center Region and access portal URL, unless you type them in | Users sign in to Symbol with IAM Identity Center and act with **their own** permission sets |
 | `finops` | Role `SymbolFinOps-<org>`. Optionally a bucket `symbol-focus-<account>-<id>` and a **FOCUS 1.0** Data Export `symbol-focus-<org>` (CSV, gzip) | Cost and usage, tags, Cost Optimization Hub recommendations, account names |
 | `monitoring` | Role `SymbolObservability-<org>`, SQS queue `symbol-monitoring-<org>` (+ `-dlq`), EventBridge rule `symbol-monitoring-<org>` | CloudTrail, GuardDuty, Security Hub and Config events |
-| `security` | AWS managed policies `SecurityAudit` and `ViewOnlyAccess` on `SymbolObservability-<org>` | Security posture (CIS) scan |
+| `security` | AWS managed policies `SecurityAudit` and `ViewOnlyAccess`, plus the inventory reads they lack, on `SymbolObservability-<org>` | Security posture (CIS) scan, resource inventory |
 
 The roles trust **one** principal, Symbol's, and only with your organisation's
 **ExternalId**. When Symbol publishes egress IPs, every permission of the roles works only
@@ -50,7 +50,8 @@ in [SECURITY.md](SECURITY.md).
    - *FinOps*: keep `CreateFocusExport = true`, or set it to `false` and name an existing
      export. An existing export must be **FOCUS 1.0, CSV, gzip** (Symbol does not read
      Parquet). Enter its prefix without a trailing `/`. If its bucket uses SSE-KMS, give the
-     key ARN.
+     key ARN. `EnableCostOptimizationHub = true` turns on AWS Cost Optimization Hub (free),
+     where the savings recommendations come from. Set it to `false` to leave it as it is.
    - *Monitoring*: how long events wait if Symbol cannot read them (default 4 days).
 5. Tick **I acknowledge that AWS CloudFormation might create IAM resources with custom
    names** (`CAPABILITY_NAMED_IAM`). This is the consent point: the roles have fixed names so
@@ -73,6 +74,20 @@ you have not enabled are skipped. It **never fails the stack**: if nothing is fo
 returns a *problem* text that Symbol shows you, and you can update the stack with the two
 values typed in. Its role can only list Identity Center instances and write its own logs
 (kept 14 days). Your users' access is unchanged: they keep their own permission sets.
+
+### Cost Optimization Hub enrolment
+
+With `EnableCostOptimizationHub = true`, a second small function opts in to Cost Optimization
+Hub when the stack is created. In the management account it includes the member accounts,
+which also turns on trusted access for that service in AWS Organizations. An existing
+enrolment is left unchanged. It **never fails the stack**: **SymbolConnectionSummary** says
+whether it is on. AWS needs up to 24 hours to show the first recommendations.
+
+### Complete inventory (security)
+
+Symbol lists every resource through AWS Resource Explorer when it has an **aggregator index**
+with a default view. Without one, Symbol sees tagged resources only. The stack does not turn
+Resource Explorer on; do it in **Resource Explorer > Settings**, it is free.
 
 ### Other Regions (monitoring)
 
@@ -107,10 +122,11 @@ AssumeRole with the new value succeeds.
 1. In Symbol, **Disconnect** (it removes Symbol's rows and secrets).
 2. In CloudFormation, **Delete** the main stack and every forwarder stack.
 
-The roles, the queues, the rules and the discovery function are deleted, so Symbol loses
+The roles, the queues, the rules and the functions are deleted, so Symbol loses
 access at once. **The export bucket is retained** (`DeletionPolicy: Retain`) because it holds
 your billing data. Delete the Data Export's files and the bucket yourself if you no longer
-need them; the Data Export itself is deleted with the stack.
+need them; the Data Export itself is deleted with the stack. Cost Optimization Hub stays on:
+opt out in Billing and Cost Management if you no longer want it.
 
 Symbol's daily health check then marks the integration **Revoked**.
 
@@ -121,7 +137,7 @@ aws/
   symbol-aws-stack.yaml               main stack (us-east-1, management account)
   symbol-aws-regional-forwarder.yaml  one per extra Region (monitoring)
   tests/                              offline tests: cfn-lint, structure, connection code
-                                      rendering, discovery function, cfn-guard rules
+                                      rendering, both functions, cfn-guard rules
 .github/workflows/aws-ci.yml          lint + tests on pull requests
 .github/workflows/aws-release.yml     on tag aws-v*: lint, tests, upload to S3, SHA-256
 ```

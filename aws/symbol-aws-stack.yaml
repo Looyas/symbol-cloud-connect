@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Symbol Cloud Connect for AWS (aws-v1.1.0). Creates read-only IAM roles that Symbol assumes
+  Symbol Cloud Connect for AWS (aws-v1.2.0). Creates read-only IAM roles that Symbol assumes
   with an ExternalId, an optional FOCUS 1.0 Data Export, and an EventBridge-to-SQS monitoring
   pipe. Launch in us-east-1, in the management (payer) account. Source:
-  https://github.com/Looyas/symbol-cloud-connect/tree/aws-v1.1.0/aws
+  https://github.com/Looyas/symbol-cloud-connect/tree/aws-v1.2.0/aws
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -37,6 +37,7 @@ Metadata:
           - ExistingExportPrefix
           - ExistingExportName
           - ExportBucketKmsKeyArn
+          - EnableCostOptimizationHub
       - Label:
           default: "Monitoring"
         Parameters:
@@ -76,6 +77,8 @@ Metadata:
         default: "Existing export: export name"
       ExportBucketKmsKeyArn:
         default: "KMS key of the export bucket (only if SSE-KMS)"
+      EnableCostOptimizationHub:
+        default: "Turn on Cost Optimization Hub (free)"
       MonitoringQueueRetentionSeconds:
         default: "Event queue retention (seconds)"
 
@@ -94,7 +97,7 @@ Parameters:
     Description: "The Symbol setup session this stack answers. Filled in by Symbol - do not change."
   TemplateVersion:
     Type: String
-    Default: aws-v1.1.0
+    Default: aws-v1.2.0
     AllowedPattern: "^aws-v\\d+\\.\\d+\\.\\d+$"
     ConstraintDescription: "aws-vX.Y.Z"
     Description: "Version of this template. Must match the file you launched - do not change."
@@ -187,6 +190,14 @@ Parameters:
     AllowedPattern: "^$|^arn:aws(-[a-z]+)*:kms:[a-z0-9-]+:\\d{12}:key/[A-Za-z0-9-]{1,128}$"
     ConstraintDescription: "Empty, or a KMS key ARN."
     Description: "Only if the export bucket uses SSE-KMS: Symbol's FinOps role then gets kms:Decrypt on this key, through S3 only."
+  EnableCostOptimizationHub:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      true: opt in to AWS Cost Optimization Hub (free), with the member accounts when this is
+      the management account. Symbol's savings recommendations come from it. An existing
+      enrolment is not changed, and deleting the stack does not opt out. false: do nothing.
 
   # ---------------------------------------------------------------- Monitoring
   MonitoringQueueRetentionSeconds:
@@ -260,6 +271,9 @@ Conditions:
   HasKmsKey: !And
     - !Condition FinopsEnabled
     - !Not [!Equals [!Ref ExportBucketKmsKeyArn, ""]]
+  EnrolCostHub: !And
+    - !Condition FinopsEnabled
+    - !Equals [!Ref EnableCostOptimizationHub, "true"]
   # Separators of the "modules" JSON array (a comma is needed before a module only when
   # an earlier module is enabled).
   CommaBeforeMonitoring: !Or [!Condition SigninEnabled, !Condition FinopsEnabled]
@@ -795,6 +809,231 @@ Resources:
           Value: !Ref TemplateVersion
 
   # =====================================================================================
+  # finops: Cost Optimization Hub enrolment (free, off until somebody opts in)
+  # =====================================================================================
+  CostHubEnrolmentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: EnrolCostHub
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/SymbolCostHubEnrolment-${SymbolOrgId}"
+      RetentionInDays: 14
+
+  # Used by the enrolment function only. Symbol cannot assume this role.
+  CostHubEnrolmentRole:
+    Type: AWS::IAM::Role
+    Condition: EnrolCostHub
+    Properties:
+      Description: "Symbol: lets the enrolment function opt in to Cost Optimization Hub and write its own logs."
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref "AWS::AccountId"
+      Policies:
+        - PolicyName: symbol-cost-hub-enrolment
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OptInToCostOptimizationHub
+                Effect: Allow
+                Action:
+                  - cost-optimization-hub:ListEnrollmentStatuses
+                  - cost-optimization-hub:UpdateEnrollmentStatus
+                  - organizations:DescribeOrganization
+                # None of these actions supports resource-level permissions.
+                Resource: "*"
+              - Sid: TrustedAccessForCostOptimizationHubOnly
+                Effect: Allow
+                Action: organizations:EnableAWSServiceAccess
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    organizations:ServicePrincipal: cost-optimization-hub.bcm.amazonaws.com
+              - Sid: CreateItsServiceLinkedRole
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/cost-optimization-hub.bcm.amazonaws.com/AWSServiceRoleForCostOptimizationHub"
+                Condition:
+                  StringEquals:
+                    iam:AWSServiceName: cost-optimization-hub.bcm.amazonaws.com
+              - Sid: SetUpItsServiceLinkedRole
+                Effect: Allow
+                Action: iam:PutRolePolicy
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/cost-optimization-hub.bcm.amazonaws.com/AWSServiceRoleForCostOptimizationHub"
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CostHubEnrolmentLogGroup.Arn
+      Tags:
+        - Key: symbol-managed
+          Value: "true"
+        - Key: symbol-org
+          Value: !Ref SymbolOrgId
+        - Key: symbol-template
+          Value: !Ref TemplateVersion
+
+  CostHubEnrolmentFunction:
+    Type: AWS::Lambda::Function
+    Condition: EnrolCostHub
+    DependsOn: CostHubEnrolmentLogGroup
+    Properties:
+      FunctionName: !Sub "SymbolCostHubEnrolment-${SymbolOrgId}"
+      Description: "Symbol: opts in to Cost Optimization Hub (runs at stack create/update, never opts out)."
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 120
+      Role: !GetAtt CostHubEnrolmentRole.Arn
+      Tags:
+        - Key: symbol-managed
+          Value: "true"
+        - Key: symbol-org
+          Value: !Ref SymbolOrgId
+        - Key: symbol-template
+          Value: !Ref TemplateVersion
+      Code:
+        ZipFile: |
+          """Symbol Cloud Connect - Cost Optimization Hub enrolment (CloudFormation custom resource).
+
+          Opts the account in, with its member accounts when it is the management account.
+          An existing enrolment is left exactly as it is, and deleting the stack never opts
+          out. It never fails the stack: the answer is SUCCESS with a Status text, which the
+          stack shows in SymbolConnectionSummary.
+          """
+          import json
+          import logging
+          import re
+          import time
+          import urllib.request
+
+          import boto3
+          from botocore.config import Config
+
+          LOG = logging.getLogger()
+          LOG.setLevel(logging.INFO)
+
+          PHYSICAL_ID = "symbol-cost-hub-enrolment"
+          UNSAFE = re.compile(r"[^A-Za-z0-9 .,:;()_/+=@-]")
+          CLIENT_CONFIG = Config(connect_timeout=3, read_timeout=10,
+                                 retries={"max_attempts": 3, "mode": "standard"})
+          # A role created seconds ago may not be effective yet.
+          ATTEMPTS = 4
+          WAIT_SECONDS = 8
+
+
+          def clean(text, limit=300):
+              return UNSAFE.sub("", str(text or ""))[:limit].strip()
+
+
+          def send(event, data):
+              """PUT the custom-resource response to the pre-signed URL (cfn-response format)."""
+              body = json.dumps({
+                  "Status": "SUCCESS",
+                  "Reason": "See the CloudWatch Logs of the function",
+                  "PhysicalResourceId": event.get("PhysicalResourceId") or PHYSICAL_ID,
+                  "StackId": event.get("StackId"),
+                  "RequestId": event.get("RequestId"),
+                  "LogicalResourceId": event.get("LogicalResourceId"),
+                  "NoEcho": False,
+                  "Data": data,
+              }).encode("utf-8")
+              request = urllib.request.Request(
+                  event["ResponseURL"], data=body, method="PUT",
+                  headers={"Content-Type": "", "Content-Length": str(len(body))})
+              for attempt in range(1, 4):
+                  try:
+                      with urllib.request.urlopen(request, timeout=15) as response:
+                          LOG.info("response sent: HTTP %s", response.status)
+                          return True
+                  except Exception as exc:  # noqa: BLE001
+                      LOG.warning("response attempt %d failed: %s", attempt, exc)
+                      time.sleep(attempt)
+              return False
+
+
+          def error_code(exc):
+              response = getattr(exc, "response", None) or {}
+              return str((response.get("Error") or {}).get("Code") or type(exc).__name__)
+
+
+          def is_management_account(account):
+              client = boto3.client("organizations", region_name="us-east-1", config=CLIENT_CONFIG)
+              try:
+                  organization = client.describe_organization().get("Organization") or {}
+              except Exception as exc:  # noqa: BLE001
+                  if error_code(exc) == "AWSOrganizationsNotInUseException":
+                      return False
+                  raise
+              return organization.get("MasterAccountId") == account
+
+
+          def already_active(hub, account):
+              token = None
+              while True:
+                  page = hub.list_enrollment_statuses(**({"nextToken": token} if token else {}))
+                  for item in page.get("items") or []:
+                      if item.get("accountId") == account and item.get("status") == "Active":
+                          return True
+                  token = page.get("nextToken")
+                  if not token:
+                      return False
+
+
+          def enrol(account):
+              hub = boto3.client("cost-optimization-hub", region_name="us-east-1", config=CLIENT_CONFIG)
+              if already_active(hub, account):
+                  return "already on, left unchanged"
+              members = is_management_account(account)
+              hub.update_enrollment_status(status="Active", includeMemberAccounts=members)
+              return "turned on for %s" % ("the organisation" if members else "this account")
+
+
+          def handler(event, context):
+              LOG.info("request %s %s", event.get("RequestType"), event.get("LogicalResourceId"))
+              if event.get("RequestType") == "Delete":
+                  # The enrolment belongs to the customer: it stays as it is.
+                  send(event, {})
+                  return
+              account = str((event.get("ResourceProperties") or {}).get("AccountId") or "")
+              status = ""
+              for attempt in range(1, ATTEMPTS + 1):
+                  try:
+                      status = enrol(account)
+                      break
+                  except Exception as exc:  # noqa: BLE001 - the stack must never fail here
+                      code = error_code(exc)
+                      LOG.warning("attempt %d: %s: %s", attempt, code, exc)
+                      status = ("not turned on (%s). Open Billing and Cost Management, Cost "
+                                "Optimization Hub, to turn it on" % code)
+                      if "AccessDenied" not in code or attempt == ATTEMPTS:
+                          break
+                      time.sleep(WAIT_SECONDS)
+              LOG.info("result: %s", status)
+              send(event, {"Status": clean(status)})
+
+  CostHubEnrolment:
+    Type: Custom::SymbolCostHubEnrolment
+    Condition: EnrolCostHub
+    DependsOn: CostHubEnrolmentLogGroup
+    Properties:
+      ServiceToken: !GetAtt CostHubEnrolmentFunction.Arn
+      ServiceTimeout: 300
+      AccountId: !Ref "AWS::AccountId"
+      # A new session (upgrade, rotation) checks the enrolment again.
+      SetupSessionId: !Ref SetupSessionId
+
+  # =====================================================================================
   # monitoring + security: observability role
   # =====================================================================================
   ObservabilityRole:
@@ -835,6 +1074,110 @@ Resources:
                     - sqs:GetQueueAttributes
                     - sqs:ChangeMessageVisibility
                   Resource: !GetAtt MonitoringQueue.Arn
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ListTrails
+                  Effect: Allow
+                  Action: cloudtrail:DescribeTrails
+                  # No resource-level permission for this action.
+                  Resource: "*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadTrailStatus
+                  Effect: Allow
+                  Action: cloudtrail:GetTrailStatus
+                  Resource: !Sub "arn:${AWS::Partition}:cloudtrail:*:${AWS::AccountId}:trail/*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+          - !Ref "AWS::NoValue"
+        - !If
+          - SecurityEnabled
+          # What the two managed policies do not cover (checked against their current text).
+          - PolicyName: symbol-security-reads
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Sid: ListInventory
+                  Effect: Allow
+                  Action:
+                    - resource-explorer-2:ListIndexes
+                    - tag:GetResources
+                  # No resource-level permission for these actions.
+                  Resource: "*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadInventoryView
+                  Effect: Allow
+                  Action: resource-explorer-2:Search
+                  # Search is also the permission of the ListResources API.
+                  Resource: !Sub "arn:${AWS::Partition}:resource-explorer-2:*:${AWS::AccountId}:view/*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadConfigurationOutsideManagedPolicies
+                  Effect: Allow
+                  Action:
+                    - aoss:BatchGetCollection
+                    - aoss:GetSecurityPolicy
+                    - aoss:ListSecurityPolicies
+                    - imagebuilder:ListDistributionConfigurations
+                    - macie2:GetMacieSession
+                    - timestream:DescribeEndpoints
+                    - timestream:ListDatabases
+                  # No resource-level permission for these actions.
+                  Resource: "*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadAccountContact
+                  Effect: Allow
+                  Action: account:GetContactInformation
+                  Resource: !Sub "arn:${AWS::Partition}:account::${AWS::AccountId}:account"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadFunctionRecursion
+                  Effect: Allow
+                  Action: lambda:GetFunctionRecursionConfig
+                  Resource: !Sub "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadImageDistribution
+                  Effect: Allow
+                  Action: imagebuilder:GetDistributionConfiguration
+                  Resource: !Sub "arn:${AWS::Partition}:imagebuilder:*:${AWS::AccountId}:distribution-configuration/*"
+                  Condition: !If
+                    - HasCidrs
+                    - IpAddress:
+                        aws:SourceIp: !Split [",", !Ref SymbolEgressCidrs]
+                    - !Ref "AWS::NoValue"
+                - Sid: ReadTimestreamTables
+                  Effect: Allow
+                  Action:
+                    - timestream:ListTables
+                    - timestream:ListTagsForResource
+                  Resource: !Sub "arn:${AWS::Partition}:timestream:*:${AWS::AccountId}:database/*"
                   Condition: !If
                     - HasCidrs
                     - IpAddress:
@@ -1053,12 +1396,16 @@ Outputs:
               Origin: !If [ExportCreatedHere, "created by this stack, bucket retained on delete", "existing export"]
           - "FinOps: off."
         - !If
+          - EnrolCostHub
+          - !Sub "Cost Optimization Hub: ${CostHubEnrolment.Status}."
+          - "Cost Optimization Hub: not changed."
+        - !If
           - MonitoringEnabled
           - !Sub "Monitoring: rule ${MonitoringRule} -> queue ${MonitoringQueue.QueueName}; add a regional forwarder for each other Region you use."
           - "Monitoring: off."
         - !If
           - SecurityEnabled
-          - "Security: SecurityAudit + ViewOnlyAccess on the observability role."
+          - "Security: SecurityAudit + ViewOnlyAccess and the inventory reads on the observability role."
           - "Security: off."
 
   RegionalForwarderTemplateUrl:

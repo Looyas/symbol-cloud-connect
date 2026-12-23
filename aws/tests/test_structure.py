@@ -23,6 +23,18 @@ STAR_RESOURCE_ACTIONS = {
     "organizations:ListOrganizationalUnitsForParent",
     "organizations:ListAccountsForParent",
     "ec2:DescribeRegions",
+    "resource-explorer-2:ListIndexes",
+    "aoss:BatchGetCollection",
+    "aoss:GetSecurityPolicy",
+    "aoss:ListSecurityPolicies",
+    "imagebuilder:ListDistributionConfigurations",
+    "macie2:GetMacieSession",
+    "timestream:DescribeEndpoints",
+    "timestream:ListDatabases",
+    "cloudtrail:DescribeTrails",
+    # The enrolment function's own role, never Symbol's.
+    "cost-optimization-hub:UpdateEnrollmentStatus",
+    "organizations:EnableAWSServiceAccess",
 }
 
 #: The detail-types monitoring-service's parse_aws dispatches on and the recommended rule
@@ -50,12 +62,13 @@ FOCUS_1_0_AWS_COLUMNS = {
 }
 
 CONTRACT_PARAMETERS = {
-    "SymbolOrgId": None, "SetupSessionId": None, "TemplateVersion": "aws-v1.1.0",
+    "SymbolOrgId": None, "SetupSessionId": None, "TemplateVersion": "aws-v1.2.0",
     "SymbolPrincipalArn": None, "ExternalId": None, "SymbolEgressCidrs": "",
     "EnableSignin": "true", "EnableFinops": "true", "EnableMonitoring": "true",
     "EnableSecurity": "true", "IdentityCenterRegion": "", "IdentityCenterStartUrl": "",
     "CreateFocusExport": "true", "ExistingExportBucket": "", "ExistingExportPrefix": "",
     "ExistingExportName": "", "ExportBucketKmsKeyArn": "",
+    "EnableCostOptimizationHub": "true",
     "MonitoringQueueRetentionSeconds": "345600",
 }
 
@@ -269,7 +282,8 @@ def test_only_read_actions_for_symbol(stack):
             for action in as_list(statement["Action"]):
                 verb = action.split(":", 1)[1]
                 assert (action in allowed_writes
-                        or re.match(r"(List|Get|Describe|Receive|Decrypt)", verb)), action
+                        or action == "resource-explorer-2:Search"
+                        or re.match(r"(List|Get|BatchGet|Describe|Receive|Decrypt)", verb)), action
 
 
 def test_security_managed_policies(stack):
@@ -279,6 +293,52 @@ def test_security_managed_policies(stack):
                                          "arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]
     ev = all_enabled(stack, EnableSecurity="false")
     assert "ManagedPolicyArns" not in ev.resolve(stack["Resources"]["ObservabilityRole"]["Properties"])
+
+
+def _allowed(role):
+    return {a for s in statements(role) if s["Effect"] == "Allow" for a in as_list(s["Action"])}
+
+
+def test_reads_follow_their_module(stack):
+    """The inventory and configuration reads come with security, the trail reads with
+    monitoring; neither module brings the other's."""
+    inventory = {"resource-explorer-2:ListIndexes", "resource-explorer-2:Search", "tag:GetResources",
+                 "macie2:GetMacieSession", "account:GetContactInformation", "timestream:ListTables"}
+    trails = {"cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus"}
+
+    def granted(**overrides):
+        ev = all_enabled(stack, **overrides)
+        return _allowed(ev.resolve(stack["Resources"]["ObservabilityRole"]["Properties"]))
+
+    assert inventory | trails <= granted()
+    monitoring_only = granted(EnableSecurity="false")
+    assert trails <= monitoring_only and not inventory & monitoring_only
+    security_only = granted(EnableMonitoring="false")
+    assert inventory <= security_only and not trails & security_only
+    # ListResources is an API, not an IAM action: AWS authorises it with Search.
+    assert "resource-explorer-2:ListResources" not in granted()
+
+
+def test_cost_hub_enrolment_is_optional_and_separate_from_symbols_roles(stack):
+    names = ("CostHubEnrolment", "CostHubEnrolmentFunction", "CostHubEnrolmentRole",
+             "CostHubEnrolmentLogGroup")
+    assert all(all_enabled(stack).resource_enabled(n) for n in names)
+    for off in ({"EnableCostOptimizationHub": "false"}, {"EnableFinops": "false"}):
+        assert not any(all_enabled(stack, **off).resource_enabled(n) for n in names)
+    ev = all_enabled(stack)
+    role = ev.resolve(stack["Resources"]["CostHubEnrolmentRole"]["Properties"])
+    by_sid = {s["Sid"]: s for s in statements(role)}
+    service = "cost-optimization-hub.bcm.amazonaws.com"
+    linked = f"arn:aws:iam::111122223333:role/aws-service-role/{service}/AWSServiceRoleForCostOptimizationHub"
+    assert by_sid["TrustedAccessForCostOptimizationHubOnly"]["Condition"] == {
+        "StringEquals": {"organizations:ServicePrincipal": service}}
+    assert by_sid["CreateItsServiceLinkedRole"]["Resource"] == linked
+    assert by_sid["SetUpItsServiceLinkedRole"]["Resource"] == linked
+    for name in ("FinOpsRole", "ObservabilityRole"):
+        symbol = _allowed(ev.resolve(stack["Resources"][name]["Properties"]))
+        assert not symbol & {"cost-optimization-hub:UpdateEnrollmentStatus",
+                             "organizations:EnableAWSServiceAccess", "iam:CreateServiceLinkedRole",
+                             "iam:PutRolePolicy"}
 
 
 def test_kms_decrypt_only_with_key_and_only_through_s3(stack):

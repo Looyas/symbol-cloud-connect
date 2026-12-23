@@ -5,6 +5,26 @@ publishes `aws/aws-vX.Y.Z/symbol-aws-stack.yaml` and
 `aws/aws-vX.Y.Z/symbol-aws-regional-forwarder.yaml` on Symbol's S3 bucket, with their
 SHA-256. Any change to a permission is listed here under **Permissions**.
 
+## aws-v1.2.0
+
+### Permissions
+- **security**: new inline policy `symbol-security-reads` on the observability role, for what
+  `SecurityAudit` and `ViewOnlyAccess` do not cover: the resource inventory
+  (`resource-explorer-2:ListIndexes`, `resource-explorer-2:Search`, `tag:GetResources`) and
+  configuration reads for OpenSearch Serverless, Macie, Timestream, Image Builder, the
+  account's contact information and Lambda recursion. Same egress condition as the rest.
+  Resource Explorer must be turned on with an aggregator index for a complete inventory; the
+  stack does not turn it on.
+- **monitoring**: `cloudtrail:DescribeTrails` and `cloudtrail:GetTrailStatus`, to tell a quiet
+  account from one without a trail.
+- **finops**: a separate role for the enrolment function below. Symbol cannot assume it.
+
+### FinOps
+- New parameter `EnableCostOptimizationHub` (default `true`): a function opts in to AWS Cost
+  Optimization Hub (free), with the member accounts when the stack runs in the management
+  account. An existing enrolment is left unchanged, deleting the stack does not opt out, and a
+  refusal never fails the stack: `SymbolConnectionSummary` says what happened.
+
 ## aws-v1.1.0
 
 ### Permissions

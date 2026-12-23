@@ -4,6 +4,36 @@ Template versions follow `gcp-v<MAJOR>.<MINOR>.<PATCH>` (git tags; Symbol pins t
 commit). Releases are immutable. Any change to a granted role is listed under
 **Permissions**.
 
+## gcp-v2.2.0
+
+### Added
+- **security**: a custom role with two reads on Security Command Center
+  (`symbolSccRead_<suffix>`). With a folder or organisation scope it lives in the
+  organisation. If you may not create roles there, the script says so and the setup
+  continues without it.
+- **finops**, `--recommendations-export` (organisation scope, off by default): Google
+  exports the organisation's recommendations to BigQuery every day and Symbol reads that
+  one table. The first data arrives after about two days. **Preview**: tested with mocked
+  providers only, not yet on a real organisation.
+- The script warns when the scope is one project inside an organisation: Symbol does not
+  see the other projects then.
+
+### Fixed
+- `template_version` defaulted to gcp-v2.0.2 in gcp-v2.1.0. The Symbol command always
+  passes the version, so connection codes were right.
+
+### Permissions
+- **security**: `securitycentermanagement.securityCenterServices.list` and
+  `securitycenter.findings.list` at the scope, through the custom role. APIs
+  `securitycenter` and `securitycentermanagement` enabled on the project.
+- **finops**: `roles/bigquery.readSessionUser` on the project, API `bigquerystorage`
+  enabled: large billing reads download in parallel.
+- **monitoring**: `roles/pubsub.viewer` on the Symbol subscriptions only.
+- **finops**, only with `--recommendations-export`: service account `symbol-rec-export`
+  (no key) with `roles/recommender.exporter` on the organisation, `roles/bigquery.dataOwner`
+  on the new dataset `symbol_recommendations` and a custom role of three permissions on the
+  project; `roles/bigquery.dataViewer` on that dataset for `symbol-finops`.
+
 ## gcp-v2.1.0
 
 ### Permissions

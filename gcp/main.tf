@@ -29,6 +29,9 @@ locals {
   finops_member        = "serviceAccount:${coalesce(local.finops_email, "unset")}"
   observability_member = "serviceAccount:${coalesce(local.observability_email, "unset")}"
 
+  # Suffix of the custom role ids (modules/security, modules/recommendations-export).
+  role_suffix = substr(var.setup_session_id, 0, 8)
+
   # Label values: [a-z0-9_-], at most 63 characters.
   labels = {
     "symbol-managed"  = "true"
@@ -68,6 +71,11 @@ resource "terraform_data" "preflight" {
     precondition {
       condition     = var.destroy_mode || !var.enable_scc || (var.enable_monitoring && var.scope_type == "organization" && var.organization_id != "")
       error_message = "enable_scc needs the Monitoring module and scope_type = organization (Security Command Center notifications are organisation resources)."
+    }
+
+    precondition {
+      condition     = var.destroy_mode || !var.enable_recommendations_export || (var.enable_finops && var.scope_type == "organization" && var.organization_id != "")
+      error_message = "enable_recommendations_export needs the FinOps module and scope_type = organization (Google exports recommendations for a whole organisation)."
     }
 
     precondition {
@@ -145,6 +153,17 @@ module "finops" {
   billing_account_id = var.billing_account_id
 }
 
+module "recommendations_export" {
+  source = "./modules/recommendations-export"
+  count  = var.enable_finops && var.enable_recommendations_export ? 1 : 0
+
+  project_id       = var.project_id
+  organization_id  = var.organization_id
+  dataset_location = var.billing_dataset_location
+  reader_member    = local.finops_member
+  role_suffix      = local.role_suffix
+}
+
 module "monitoring" {
   source = "./modules/monitoring"
   count  = var.enable_monitoring ? 1 : 0
@@ -163,10 +182,13 @@ module "security" {
   source = "./modules/security"
   count  = var.enable_security ? 1 : 0
 
-  project_id = var.project_id
-  member     = local.observability_member
-  scope_type = var.scope_type
-  scope_id   = local.scope_id
+  project_id           = var.project_id
+  member               = local.observability_member
+  scope_type           = var.scope_type
+  scope_id             = local.scope_id
+  organization_id      = var.organization_id
+  create_scc_read_role = var.create_scc_read_role
+  role_suffix          = local.role_suffix
 }
 
 ###############################################################################

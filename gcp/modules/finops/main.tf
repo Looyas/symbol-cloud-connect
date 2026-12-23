@@ -66,6 +66,7 @@ locals {
   # template must never switch an API off.
   services = toset([
     "bigquery.googleapis.com",
+    "bigquerystorage.googleapis.com",
     "cloudasset.googleapis.com",
     "cloudbilling.googleapis.com",
     "cloudresourcemanager.googleapis.com",
@@ -77,6 +78,7 @@ locals {
 
   project_roles = toset([
     "roles/bigquery.jobUser",                  # run the ingestion queries (bigquery.jobs.create), billed to project_id
+    "roles/bigquery.readSessionUser",          # Storage Read API: download large query results in parallel streams
     "roles/serviceusage.serviceUsageConsumer", # serviceusage.services.use: quota project for every Symbol call
   ])
 

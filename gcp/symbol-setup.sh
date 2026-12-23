@@ -8,7 +8,8 @@
 #   gcp/symbol-setup.sh --org <org> --session <uuid> --template gcp-vX.Y.Z \
 #     --modules finops,monitoring,security [--project <project>] \
 #     [--billing-dataset billing_export] [--scope project|folder:<id>|organization:<id>] \
-#     [--scc] [--state-location US] [--allow-key-creation-exception] \
+#     [--scc] [--recommendations-export] [--state-location US] \
+#     [--allow-key-creation-exception] \
 #     [--rotate finops|observability] [--yes]
 #
 #   gcp/symbol-setup.sh --destroy --org <org> [--project <project>] [--yes]
@@ -62,6 +63,7 @@ PROJECT=""
 BILLING_DATASET="billing_export"
 SCOPE="project"
 ENABLE_SCC="false"
+RECOMMENDATIONS_EXPORT="false"
 STATE_LOCATION="US"
 ASSUME_YES="false"
 DESTROY="false"
@@ -93,7 +95,7 @@ cleanup() {
 trap cleanup EXIT
 
 usage() {
-  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 require_match() { # value regex what
@@ -140,6 +142,7 @@ parse_args() {
       --scope) need_value "$1" "$#"; SCOPE="$2"; shift 2 ;;
       --state-location) need_value "$1" "$#"; STATE_LOCATION="$2"; shift 2 ;;
       --scc) ENABLE_SCC="true"; shift ;;
+      --recommendations-export) RECOMMENDATIONS_EXPORT="true"; shift ;;
       --yes) ASSUME_YES="true"; shift ;;
       --destroy) DESTROY="true"; shift ;;
       -h | --help) usage; exit 0 ;;
@@ -197,6 +200,12 @@ validate_setup_args() {
   fi
   if [[ "${ENABLE_SCC}" == "true" && ",${MODULES}," != *",monitoring,"* ]]; then
     die "--scc needs the monitoring module"
+  fi
+  if [[ "${RECOMMENDATIONS_EXPORT}" == "true" && "${SCOPE}" != organization:* ]]; then
+    die "--recommendations-export needs --scope organization:<id> (Google exports recommendations for a whole organisation)"
+  fi
+  if [[ "${RECOMMENDATIONS_EXPORT}" == "true" && ",${MODULES}," != *",finops,"* ]]; then
+    die "--recommendations-export needs the finops module"
   fi
 }
 
@@ -447,6 +456,69 @@ parse_scope() {
   if [[ "${SCOPE_TYPE}" == "organization" && "${SCOPE_ID}" != "${ORGANIZATION_ID}" ]]; then
     die "Scope organization:${SCOPE_ID} is not the organisation of ${PROJECT} (${ORGANIZATION_ID})."
   fi
+  if [[ "${SCOPE_TYPE}" == "project" && -n "${ORGANIZATION_ID}" ]]; then
+    warn "Scope is project ${PROJECT} only: Symbol will not see the other projects of organisation ${ORGANIZATION_ID}."
+    note "To connect the whole organisation, answer No below, choose the organisation scope in Symbol and run the new command."
+  fi
+}
+
+# Calls Google's REST API as you. The token goes through curl's stdin, never its arguments.
+google_post() { # url json-body -> response body; non-zero on any error
+  local token
+  token="$(gcloud auth print-access-token 2>/dev/null)" || return 1
+  [[ -n "${token}" ]] || return 1
+  printf 'header = "Authorization: Bearer %s"\n' "${token}" \
+    | curl --proto '=https' --tlsv1.2 -fsS --max-time 30 -K - -X POST \
+      -H 'Content-Type: application/json' -H "x-goog-user-project: ${PROJECT}" \
+      --data "$2" "$1" 2>/dev/null
+}
+
+may_create_roles() { # projects/<id> | organizations/<number>
+  google_post "https://cloudresourcemanager.googleapis.com/v3/$1:testIamPermissions" \
+    '{"permissions": ["iam.roles.create"]}' | grep 'iam\.roles\.create' >/dev/null
+}
+
+# The security scan reads Security Command Center through a custom role. Creating one on
+# the organisation needs a role many project administrators do not have: skip it then,
+# rather than fail the whole setup.
+CREATE_SCC_ROLE="true"
+
+decide_scc_role() {
+  has_module security || return 0
+  local holder="projects/${PROJECT}" kind="project" role="roles/iam.roleAdmin"
+  if [[ "${SCOPE_TYPE}" != "project" ]]; then
+    holder="organizations/${ORGANIZATION_ID}"
+    kind="organization"
+    role="roles/iam.organizationRoleAdmin"
+  fi
+  # An earlier run created it: keep it.
+  if in_state "module.security[0].google_${kind}_iam_custom_role.scc_read[0]" || may_create_roles "${holder}"; then
+    return 0
+  fi
+  CREATE_SCC_ROLE="false"
+  warn "You may not create IAM roles on ${holder}, so Symbol will not read Security Command Center. The rest of the security scan works."
+  note "To add it later: get ${role} on ${holder}, then run the same Symbol command again."
+}
+
+# Google's data source of the recommendations export. The project must be enrolled in it
+# before a transfer can use it; the Google provider has no resource for that.
+readonly RECOMMENDER_DATA_SOURCE="6063d10f-0000-2c12-a706-f403045e6250"
+
+prepare_recommendations_export() {
+  if needs_finops && [[ "${SCOPE_TYPE}" == "organization" ]] \
+    && in_state 'module.recommendations_export[0].google_bigquery_data_transfer_config.export'; then
+    RECOMMENDATIONS_EXPORT="true" # an earlier run set it up: keep it
+    return 0
+  fi
+  [[ "${RECOMMENDATIONS_EXPORT}" == "true" ]] || return 0
+  if gcloud services enable --project="${PROJECT}" bigquerydatatransfer.googleapis.com >/dev/null 2>&1 \
+    && google_post "https://bigquerydatatransfer.googleapis.com/v1/projects/${PROJECT}:enrollDataSources" \
+      "{\"dataSourceIds\": [\"${RECOMMENDER_DATA_SOURCE}\"]}" >/dev/null; then
+    info "Recommendations export: project enrolled in Google's data source."
+    return 0
+  fi
+  RECOMMENDATIONS_EXPORT="false"
+  warn "Could not enrol ${PROJECT} in Google's recommendations export (roles/bigquery.admin is needed). Continuing without it: Symbol reads recommendations through the API."
 }
 
 # Step 5 -------------------------------------------------------------------
@@ -599,7 +671,9 @@ write_var_file() {
   "create_dataset": ${create_dataset},
   "billing_export_detected": $(json_bool "${EXPORT_DETECTED}"),
   "create_focus_view": ${create_view},
-  "enable_scc": $(json_bool "${ENABLE_SCC}")
+  "enable_scc": $(json_bool "${ENABLE_SCC}"),
+  "create_scc_read_role": $(json_bool "${CREATE_SCC_ROLE}"),
+  "enable_recommendations_export": $(json_bool "${RECOMMENDATIONS_EXPORT}")
 }
 JSON
 }
@@ -669,6 +743,8 @@ setup_flow() {
   parse_scope
   detect_billing
   ensure_state_bucket true
+  decide_scc_role
+  prepare_recommendations_export
   write_var_file
   plan_and_apply
   print_code

@@ -27,14 +27,17 @@ locals {
       observability = local.needs_observability_identity ? local.keys["observability"] : null
     }
 
-    finops = var.enable_finops ? {
+    finops = var.enable_finops ? merge({
       project_id              = var.project_id
       dataset                 = module.finops[0].dataset_id
       table                   = module.finops[0].table_id
       billing_account_id      = var.billing_account_id == "" ? null : var.billing_account_id
       billing_export_detected = var.billing_export_detected
       focus_view_created      = module.finops[0].focus_view_created
-    } : null
+      }, {
+      # Only when the export is set up: without it the code keeps the shape Symbol knows.
+      for k, v in { recommendations_dataset = one(module.recommendations_export[*].dataset_id) } : k => v if v != null
+    }) : null
 
     observability = local.needs_observability_identity ? {
       project_id          = var.project_id
@@ -84,11 +87,14 @@ output "symbol_connection_summary" {
       WARNING: the detailed billing export was not found. Enable it, then run symbol-setup.sh again.
     %{~endif}
     %{~endif}
+    %{~if var.enable_finops && var.enable_recommendations_export}
+    Recommendations export: ${var.project_id}.${module.recommendations_export[0].dataset_id}, daily, organisation ${var.organization_id}. Google writes the first data after about two days.
+    %{~endif}
     %{~if var.enable_monitoring}
     Monitoring: sink symbol-audit-sink (${var.scope_type}) -> topic symbol-monitoring -> ${module.monitoring[0].subscription_id}${var.enable_scc ? ", SCC findings -> ${module.monitoring[0].scc_subscription_id}" : ""}.
     %{~endif}
     %{~if var.enable_security}
-    Security: roles/viewer, roles/iam.securityReviewer, roles/cloudasset.viewer, roles/storage.bucketViewer at ${var.scope_type} ${local.scope_id}.
+    Security: roles/viewer, roles/iam.securityReviewer, roles/cloudasset.viewer, roles/storage.bucketViewer at ${var.scope_type} ${local.scope_id}${var.create_scc_read_role ? ", and a custom role that reads Security Command Center" : ". Security Command Center is not readable (create_scc_read_role = false)"}.
     %{~endif}
     To rotate a key: run the Symbol rotation command (symbol-setup.sh --rotate finops|observability).
     To revoke everything: symbol-setup.sh --destroy --org ${var.symbol_org_id} --project ${var.project_id}

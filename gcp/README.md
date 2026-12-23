@@ -12,7 +12,7 @@ vault.
 |---|---|---|
 | `finops` | APIs (BigQuery, Cloud Billing, Recommender, Cloud Asset, Compute, Resource Manager, Storage, Service Usage); dataset `billing_export` if absent; FOCUS view `gcp_focus_v1` over the detailed billing export; read grants | Cost ingestion, inventory, recommendations, budgets |
 | `monitoring` | Pub/Sub topic `symbol-monitoring` + subscription `symbol-monitoring-sub`, log sink `symbol-audit-sink` (Cloud Audit Logs); optionally topic `symbol-scc`, subscription `symbol-scc-sub` and an SCC notification `symbol-scc` | Real-time audit events and SCC findings |
-| `security` | Read-only grants at the chosen scope | CIS security scan |
+| `security` | Read-only grants at the chosen scope, and a custom role with two Security Command Center reads | Compliance scan and cloud asset inventory |
 
 Every module also uses one of the two identities, `symbol-finops@<project>` (FinOps) and
 `symbol-observability@<project>` (Monitoring and Security). Every role is listed, with its
@@ -70,9 +70,9 @@ done
    like this:
    ```bash
    bash -c 'set -euo pipefail; d="$HOME/symbol-cloud-connect-1a2b3c4d"; rm -rf "$d";
-   git clone --quiet --depth 1 --branch gcp-v2.0.2 https://github.com/Looyas/symbol-cloud-connect "$d";
+   git clone --quiet --depth 1 --branch gcp-v2.2.0 https://github.com/Looyas/symbol-cloud-connect "$d";
    test "$(git -C "$d" rev-parse HEAD)" = "<commit>" || { echo "Template integrity check failed"; exit 1; };
-   exec "$d/gcp/symbol-setup.sh" --org 2 --session <uuid> --template gcp-v2.0.2
+   exec "$d/gcp/symbol-setup.sh" --org 2 --session <uuid> --template gcp-v2.2.0
      --modules finops,monitoring,security --billing-dataset billing_export --scope project'
    ```
    The clone is pinned to a **tag and its exact commit**: a moved tag or a tampered
@@ -120,6 +120,16 @@ on the project and creates a **project** log sink. `--scope folder:<id>` and
 or organisation sink with `include_children = true`. Dataset, BigQuery job and Pub/Sub
 grants always stay on the project. `--scc` (organisation scope only) streams **active**
 Security Command Center findings (SCC must already be activated).
+
+With `--scope project` in a project that belongs to an organisation, the script warns that
+the other projects stay invisible to Symbol. To connect them all, choose the organisation
+scope in Symbol.
+
+`--recommendations-export` (organisation scope only, **preview**) lets Google export the
+organisation's recommendations to the BigQuery dataset `symbol_recommendations` every day.
+Symbol then reads one table instead of calling the Recommender API project by project. The
+first data arrives after about two days. Recommendations with a price discount of your
+contract show standard prices.
 
 ## Revoking access (destroy)
 

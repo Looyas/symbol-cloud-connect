@@ -127,7 +127,7 @@ run "all_modules_project_scope" {
       v               = 2
       org             = "2"
       session         = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
-      template        = "gcp-v2.0.2"
+      template        = "gcp-v2.2.0"
       project         = "acme-billing"
       project_number  = "123456789012"
       organization_id = "987654321"
@@ -211,6 +211,7 @@ run "all_modules_project_scope" {
     condition = toset(module.finops[0].iam_grants) == toset([
       { target = "dataset:acme-billing.billing_export", role = "roles/bigquery.dataViewer", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
       { target = "projects/acme-billing", role = "roles/bigquery.jobUser", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
+      { target = "projects/acme-billing", role = "roles/bigquery.readSessionUser", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
       { target = "projects/acme-billing", role = "roles/serviceusage.serviceUsageConsumer", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
       { target = "projects/acme-billing", role = "roles/browser", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
       { target = "projects/acme-billing", role = "roles/compute.viewer", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
@@ -233,7 +234,7 @@ run "all_modules_project_scope" {
 
   assert {
     condition = toset(keys(module.finops[0].enabled_services)) == toset([
-      "bigquery.googleapis.com", "cloudasset.googleapis.com", "cloudbilling.googleapis.com", "cloudresourcemanager.googleapis.com",
+      "bigquery.googleapis.com", "bigquerystorage.googleapis.com", "cloudasset.googleapis.com", "cloudbilling.googleapis.com", "cloudresourcemanager.googleapis.com",
       "compute.googleapis.com", "recommender.googleapis.com", "serviceusage.googleapis.com", "storage.googleapis.com",
     ]) && alltrue([for k, v in module.finops[0].enabled_services : v.disable_on_destroy == false && v.project == "acme-billing"])
     error_message = "FinOps APIs must be enabled in project_id with disable_on_destroy = false."
@@ -245,8 +246,19 @@ run "all_modules_project_scope" {
       { target = "projects/acme-billing", role = "roles/iam.securityReviewer", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
       { target = "projects/acme-billing", role = "roles/cloudasset.viewer", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
       { target = "projects/acme-billing", role = "roles/storage.bucketViewer", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
+      { target = "projects/acme-billing", role = "projects/acme-billing/roles/symbolSccRead_3f2504e0", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
     ])
     error_message = "Security roles must go to the observability identity."
+  }
+
+  assert {
+    condition     = module.security[0].scc_read_permissions == tolist(["securitycenter.findings.list", "securitycentermanagement.securityCenterServices.list"])
+    error_message = "The custom role holds the two Security Command Center reads and nothing else."
+  }
+
+  assert {
+    condition     = length(module.recommendations_export) == 0
+    error_message = "The recommendations export is opt-in."
   }
 
   assert {
@@ -258,8 +270,9 @@ run "all_modules_project_scope" {
     condition = toset(module.monitoring[0].iam_grants) == toset([
       { target = "topics/symbol-monitoring", role = "roles/pubsub.publisher", member = "serviceAccount:service-123456789012@gcp-sa-logging.iam.gserviceaccount.com" },
       { target = "subscriptions/symbol-monitoring-sub", role = "roles/pubsub.subscriber", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
+      { target = "subscriptions/symbol-monitoring-sub", role = "roles/pubsub.viewer", member = "serviceAccount:symbol-observability@acme-billing.iam.gserviceaccount.com" },
     ])
-    error_message = "Pub/Sub grants: sink writer identity publishes, observability identity subscribes, nothing else."
+    error_message = "Pub/Sub grants: sink writer identity publishes, observability identity subscribes and reads the subscription's settings, nothing else."
   }
 
   assert {
@@ -278,7 +291,7 @@ run "all_modules_project_scope" {
   }
 
   assert {
-    condition     = local.labels == { "symbol-managed" = "true", "symbol-org" = "2", "symbol-template" = "gcp-v2-0-2" }
+    condition     = local.labels == { "symbol-managed" = "true", "symbol-org" = "2", "symbol-template" = "gcp-v2-2-0" }
     error_message = "Labels must be valid GCP label values."
   }
 
@@ -310,7 +323,7 @@ run "finops_only" {
       v               = 2
       org             = "2"
       session         = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
-      template        = "gcp-v2.0.2"
+      template        = "gcp-v2.2.0"
       project         = "acme-billing"
       project_number  = "123456789012"
       organization_id = "987654321"
@@ -417,8 +430,8 @@ run "security_only_folder_scope" {
   }
 
   assert {
-    condition     = length(module.security[0].iam_grants) == 4 && alltrue([for g in module.security[0].iam_grants : g.target == "folders/555"])
-    error_message = "Folder scope: security grants on folders/555 only."
+    condition     = length(module.security[0].iam_grants) == 5 && alltrue([for g in module.security[0].iam_grants : g.target == "folders/555"]) && contains(module.security[0].iam_grants[*].role, "organizations/987654321/roles/symbolSccRead_3f2504e0")
+    error_message = "Folder scope: security grants on folders/555 only; the custom role lives in the organisation (Google has no folder-level role)."
   }
 
   assert {
@@ -466,7 +479,7 @@ run "organization_scope_with_scc" {
   }
 
   assert {
-    condition     = length([for g in module.finops[0].iam_grants : g if g.target == "organizations/987654321"]) == 5 && length([for g in module.security[0].iam_grants : g if g.target == "organizations/987654321"]) == 4
+    condition     = length([for g in module.finops[0].iam_grants : g if g.target == "organizations/987654321"]) == 5 && length([for g in module.security[0].iam_grants : g if g.target == "organizations/987654321"]) == 5
     error_message = "Organization scope: FinOps and security grants on the organisation."
   }
 }
@@ -478,6 +491,73 @@ run "reveal_organization_scope_with_scc" {
   variables {
     code = run.organization_scope_with_scc.symbol_connection_code
   }
+}
+
+# An administrator who may not create roles on the organisation still gets everything else.
+run "security_without_the_scc_role" {
+  command = plan
+
+  variables {
+    scope_type           = "organization"
+    scope_id             = "987654321"
+    create_scc_read_role = false
+  }
+
+  assert {
+    condition     = length(module.security[0].iam_grants) == 4 && length(module.security[0].scc_read_permissions) == 0
+    error_message = "create_scc_read_role = false: the four predefined roles, no custom role."
+  }
+
+  assert {
+    condition     = strcontains(output.symbol_connection_summary, "Security Command Center is not readable")
+    error_message = "The summary says what is missing."
+  }
+}
+
+run "recommendations_export" {
+  command = apply
+
+  variables {
+    scope_type                    = "organization"
+    scope_id                      = "987654321"
+    enable_recommendations_export = true
+    billing_dataset_location      = "EU"
+  }
+
+  override_resource {
+    target = module.recommendations_export[0].google_service_account.export
+    values = {
+      email = "symbol-rec-export@acme-billing.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = toset(module.recommendations_export[0].iam_grants) == toset([
+      { target = "projects/acme-billing", role = "projects/acme-billing/roles/symbolRecExport_3f2504e0", member = "serviceAccount:symbol-rec-export@acme-billing.iam.gserviceaccount.com" },
+      { target = "organizations/987654321", role = "roles/recommender.exporter", member = "serviceAccount:symbol-rec-export@acme-billing.iam.gserviceaccount.com" },
+      { target = "dataset:symbol_recommendations", role = "roles/bigquery.dataOwner", member = "serviceAccount:symbol-rec-export@acme-billing.iam.gserviceaccount.com" },
+      { target = "dataset:symbol_recommendations", role = "roles/bigquery.dataViewer", member = "serviceAccount:symbol-finops@acme-billing.iam.gserviceaccount.com" },
+    ])
+    error_message = "Export grants: the export account writes its own dataset, symbol-finops reads it."
+  }
+
+  assert {
+    condition     = module.recommendations_export[0].transfer == { data_source_id = "6063d10f-0000-2c12-a706-f403045e6250", organization_id = "987654321", service_account = "symbol-rec-export@acme-billing.iam.gserviceaccount.com" }
+    error_message = "The transfer exports this organisation, as the export service account."
+  }
+
+  assert {
+    condition     = local.connection.finops.recommendations_dataset == "symbol_recommendations"
+    error_message = "The code tells Symbol which dataset to read."
+  }
+}
+
+run "recommendations_export_needs_org_scope" {
+  command = plan
+  variables {
+    enable_recommendations_export = true
+  }
+  expect_failures = [terraform_data.preflight]
 }
 
 run "folder_scope_sink" {

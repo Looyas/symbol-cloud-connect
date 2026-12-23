@@ -34,6 +34,7 @@ printf 'gcloud %s\n' "$*" >> "$STUB_DIR/calls.log"
 a="$*"
 case "$a" in
   "auth list"*) echo "admin@acme.example" ;;
+  "auth print-access-token"*) echo "stub-token" ;;
   "config get-value project"*) echo "acme-billing" ;;
   "projects describe"*) echo "acme-billing" ;;
   "services enable"*) exit 0 ;;
@@ -85,6 +86,18 @@ case "$1" in
 esac
 """
 
+# Google's REST API: which permissions the administrator holds, and the enrolment of the
+# project in the recommendations export. Records the arguments (the token must not be there).
+CURL = r"""#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >> "$STUB_DIR/calls.log"
+cat > "$STUB_DIR/curl-stdin.txt"
+case "$*" in
+  *:testIamPermissions*) [ -n "${STUB_NO_ROLE_ADMIN:-}" ] && echo '{}' || echo '{"permissions": ["iam.roles.create"]}' ;;
+  *:enrollDataSources*) [ -n "${STUB_NO_ENROL:-}" ] && exit 22; echo '{}' ;;
+  *) exit 3 ;;
+esac
+"""
+
 V2_ENFORCED = json.dumps({"spec": {"rules": [{"enforce": True}]}})
 V2_NOT_ENFORCED = json.dumps({"spec": {"rules": [{"enforce": False}]}})
 V1_ENFORCED = json.dumps({"constraint": "constraints/" + LEGACY, "booleanPolicy": {"enforced": True}})
@@ -97,7 +110,8 @@ def stub(tmp_path: Path):
     # python3 = this interpreter (Cloud Shell has python3; on Windows "python3" may be
     # the Microsoft Store alias).
     python3 = '#!/usr/bin/env bash\nexec "%s" "$@"\n' % sys.executable.replace("\\", "/")
-    for name, body in (("gcloud", GCLOUD), ("bq", BQ), ("terraform", TERRAFORM), ("python3", python3)):
+    for name, body in (("gcloud", GCLOUD), ("bq", BQ), ("terraform", TERRAFORM), ("curl", CURL),
+                       ("python3", python3)):
         p = bindir / name
         p.write_text(body, encoding="utf-8", newline="\n")
         p.chmod(p.stat().st_mode | stat.S_IEXEC)
@@ -115,7 +129,7 @@ def stub(tmp_path: Path):
 
 
 def setup_args(*extra: str, modules: str = "finops,monitoring,security") -> list[str]:
-    return ["--org", "2", "--session", SESSION, "--template", "gcp-v2.0.2", "--modules", modules,
+    return ["--org", "2", "--session", SESSION, "--template", "gcp-v2.2.0", "--modules", modules,
             *extra]
 
 
@@ -307,6 +321,71 @@ def test_organization_scope_and_scc(stub) -> None:
     assert v["enable_finops"] is False
 
 
+def test_project_scope_inside_an_organisation_says_what_is_left_out(stub) -> None:
+    r = stub(setup_args(), **ORG, **ALLOWED)
+    assert r.returncode == 0, r.stderr
+    assert "will not see the other projects of organisation 987654321" in r.stderr
+    r = stub(setup_args("--scope", "organization:987654321"), **ORG, **ALLOWED)
+    assert "will not see the other projects" not in r.stderr
+
+
+# -- Security Command Center role, recommendations export -----------------------------------
+
+
+@pytest.mark.parametrize("scope, holder", [
+    ("project", "projects/acme-billing"),
+    ("folder:555", "organizations/987654321"),
+    ("organization:987654321", "organizations/987654321"),
+])
+def test_the_scc_role_needs_the_right_to_create_roles(stub, scope, holder) -> None:
+    r = stub(setup_args("--scope", scope), **ORG, **ALLOWED)
+    assert r.returncode == 0, r.stderr
+    assert tfvars(stub)["create_scc_read_role"] is True
+    assert f"/v3/{holder}:testIamPermissions" in calls(stub)
+    assert "stub-token" not in calls(stub)
+    assert "stub-token" in (stub.dir / "curl-stdin.txt").read_text(encoding="utf-8")
+
+    r = stub(setup_args("--scope", scope), **ORG, **ALLOWED, STUB_NO_ROLE_ADMIN="1")
+    assert r.returncode == 0, r.stderr
+    assert tfvars(stub)["create_scc_read_role"] is False
+    assert f"may not create IAM roles on {holder}" in r.stderr
+
+
+def test_an_existing_scc_role_is_kept(stub) -> None:
+    r = stub(setup_args(), STUB_NO_ROLE_ADMIN="1", STUB_BUCKET="own",
+             STUB_STATE="module.security[0].google_project_iam_custom_role.scc_read[0]")
+    assert r.returncode == 0, r.stderr
+    assert tfvars(stub)["create_scc_read_role"] is True
+
+
+def test_the_recommendations_export_is_opt_in_and_enrols_the_project(stub) -> None:
+    org = ("--scope", "organization:987654321")
+    r = stub(setup_args(*org), **ORG, **ALLOWED)
+    assert tfvars(stub)["enable_recommendations_export"] is False
+    assert "enrollDataSources" not in calls(stub)
+
+    r = stub(setup_args(*org, "--recommendations-export"), **ORG, **ALLOWED)
+    assert r.returncode == 0, r.stderr
+    assert tfvars(stub)["enable_recommendations_export"] is True
+    assert "/v1/projects/acme-billing:enrollDataSources" in calls(stub)
+    assert "6063d10f-0000-2c12-a706-f403045e6250" in calls(stub)
+
+
+def test_a_failed_enrolment_does_not_stop_the_setup(stub) -> None:
+    r = stub(setup_args("--scope", "organization:987654321", "--recommendations-export"),
+             **ORG, **ALLOWED, STUB_NO_ENROL="1")
+    assert r.returncode == 0, r.stderr
+    assert tfvars(stub)["enable_recommendations_export"] is False
+    assert "Continuing without it" in r.stderr
+
+
+def test_a_rerun_without_the_flag_keeps_the_export(stub) -> None:
+    r = stub(setup_args("--scope", "organization:987654321"), **ORG, **ALLOWED, STUB_BUCKET="own",
+             STUB_STATE="module.recommendations_export[0].google_bigquery_data_transfer_config.export")
+    assert r.returncode == 0, r.stderr
+    assert tfvars(stub)["enable_recommendations_export"] is True
+
+
 def test_scope_of_another_organisation_is_refused(stub) -> None:
     r = stub(setup_args("--scope", "organization:111", modules="finops"), **ORG, **ALLOWED)
     assert r.returncode != 0 and "is not the organisation of acme-billing" in r.stderr
@@ -342,12 +421,15 @@ def test_destroy_without_state_bucket_fails(stub) -> None:
 
 @pytest.mark.parametrize("args, message", [
     (["--org", "a b"], "Invalid --org"),
-    (setup_args()[:2] + ["--session", "x", "--template", "gcp-v2.0.2", "--modules", "finops"],
+    (setup_args()[:2] + ["--session", "x", "--template", "gcp-v2.2.0", "--modules", "finops"],
      "Invalid --session"),
     (setup_args("--scope", "folder:abc"), "Invalid --scope"),
     (setup_args(modules="finops,finops"), "listed twice"),
     (setup_args(modules="signin"), "Unknown module"),
     (setup_args("--billing-dataset", "a-b"), "Invalid --billing-dataset"),
+    (setup_args("--recommendations-export"), "--recommendations-export needs --scope organization"),
+    (setup_args("--recommendations-export", "--scope", "organization:1", modules="security"),
+     "--recommendations-export needs the finops module"),
     (setup_args("--org", "3; rm -rf /"), "Invalid --org"),
     # gcp-v1 flags are gone: a v1 command run against v2 stops at once.
     (setup_args("--identity-mode", "auto"), "Unknown argument '--identity-mode'"),

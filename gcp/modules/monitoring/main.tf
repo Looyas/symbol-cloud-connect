@@ -4,7 +4,8 @@
 #   Cloud Audit Logs --(sink symbol-audit-sink)--> topic symbol-monitoring --> symbol-monitoring-sub
 #   SCC findings ----(notification symbol-scc)---> topic symbol-scc        --> symbol-scc-sub
 #
-# The observability identity only gets roles/pubsub.subscriber on the subscriptions,
+# The observability identity only gets roles/pubsub.subscriber and roles/pubsub.viewer
+# (read the subscription's settings: is it there, does it expire) on the subscriptions,
 # and -- folder or organisation scope, when no other module gives it or symbol-finops a
 # role that browses the hierarchy -- roles/browser on that scope, for the access scope's
 # "Cloud structure" connection (names of folders and projects, nothing else).
@@ -171,6 +172,13 @@ resource "google_pubsub_subscription_iam_member" "monitoring" {
   member       = var.member
 }
 
+resource "google_pubsub_subscription_iam_member" "monitoring_viewer" {
+  project      = var.project_id
+  subscription = google_pubsub_subscription.monitoring.name
+  role         = "roles/pubsub.viewer"
+  member       = var.member
+}
+
 ###############################################################################
 # The hierarchy, for the access scope's "Cloud structure" connection: names and ids of
 # the folders and projects below the scope (resourcemanager.*.get / list).
@@ -257,6 +265,15 @@ resource "google_pubsub_subscription_iam_member" "scc" {
   member       = var.member
 }
 
+resource "google_pubsub_subscription_iam_member" "scc_viewer" {
+  count = var.enable_scc ? 1 : 0
+
+  project      = var.project_id
+  subscription = google_pubsub_subscription.scc[0].name
+  role         = "roles/pubsub.viewer"
+  member       = var.member
+}
+
 output "subscription_id" {
   description = "Full name of the audit-log subscription."
   value       = "projects/${var.project_id}/subscriptions/${google_pubsub_subscription.monitoring.name}"
@@ -291,8 +308,10 @@ output "iam_grants" {
   value = concat(
     [{ target = "topics/${google_pubsub_topic_iam_member.sink_publisher.topic}", role = google_pubsub_topic_iam_member.sink_publisher.role, member = google_pubsub_topic_iam_member.sink_publisher.member }],
     [{ target = "subscriptions/${google_pubsub_subscription_iam_member.monitoring.subscription}", role = google_pubsub_subscription_iam_member.monitoring.role, member = google_pubsub_subscription_iam_member.monitoring.member }],
+    [{ target = "subscriptions/${google_pubsub_subscription_iam_member.monitoring_viewer.subscription}", role = google_pubsub_subscription_iam_member.monitoring_viewer.role, member = google_pubsub_subscription_iam_member.monitoring_viewer.member }],
     [for g in google_pubsub_topic_iam_member.scc_publisher : { target = "topics/${g.topic}", role = g.role, member = g.member }],
     [for g in google_pubsub_subscription_iam_member.scc : { target = "subscriptions/${g.subscription}", role = g.role, member = g.member }],
+    [for g in google_pubsub_subscription_iam_member.scc_viewer : { target = "subscriptions/${g.subscription}", role = g.role, member = g.member }],
     [for g in google_folder_iam_member.browser : { target = g.folder, role = g.role, member = g.member }],
     [for g in google_organization_iam_member.browser : { target = "organizations/${g.org_id}", role = g.role, member = g.member }],
   )

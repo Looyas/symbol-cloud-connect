@@ -274,6 +274,10 @@ READER_COLUMNS = {
 }
 
 
+#: Read when present, with a fallback: the view leaves them out on purpose.
+OPTIONAL_READER_COLUMNS = {"ContractedCost", "RegionName"}
+
+
 def view_columns() -> list[str]:
     sql = (GCP_DIR / "modules" / "finops" / "focus_view.sql.tftpl").read_text(encoding="utf-8")
     final_select = sql[sql.rindex("\nSELECT"):]
@@ -296,7 +300,8 @@ def test_reader_columns_match_live_transformer() -> None:
     if not path.exists():
         pytest.skip("DAAS checkout not found (set SYMBOL_DAAS_DIR)")
     live = set(re.findall(r'raw\.get\("([A-Za-z_]+)"\)', path.read_text(encoding="utf-8")))
-    assert live == READER_COLUMNS, {"new in reader": live - READER_COLUMNS, "gone": READER_COLUMNS - live}
+    known = READER_COLUMNS | OPTIONAL_READER_COLUMNS
+    assert live == known, {"new in reader": live - known, "gone": known - live}
 
 
 def test_view_sql_is_parameterised_only_by_validated_identifiers() -> None:

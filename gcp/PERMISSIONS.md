@@ -1,4 +1,4 @@
-# Permissions (gcp-v2.0.2)
+# Permissions (gcp-v2.2.0)
 
 Two parts: what **you** (the administrator running `symbol-setup.sh`) need, and what
 **Symbol** receives. Every grant is a `google_*_iam_member` (additive): no existing
@@ -37,6 +37,8 @@ least-privilege alternative.
 | monitoring | `roles/pubsub.admin` | Topics, subscriptions, their IAM members |
 | monitoring | `roles/logging.configWriter` (at the scope: project, folder or organisation) | Create the `symbol-audit-sink` |
 | monitoring only, folder or organisation scope | `roles/resourcemanager.folderIamAdmin` / `roles/resourcemanager.organizationAdmin` (or any role with `*.setIamPolicy` at the scope) | Grant `roles/browser` at the scope to `symbol-observability` |
+| security | `roles/iam.roleAdmin` on the project, or `roles/iam.organizationRoleAdmin` on the organisation with a folder or organisation scope (optional) | Create the custom role that reads Security Command Center. Without it the setup continues and those checks are missing |
+| finops + `--recommendations-export` | `roles/bigquery.admin` and `roles/iam.roleAdmin` on the project; `roles/resourcemanager.organizationAdmin` on the organisation | Enrol the project in Google's export, create the transfer and its custom role, grant `roles/recommender.exporter` |
 | monitoring + `--scc` | `roles/securitycenter.notificationConfigEditor` on the organisation | Create the SCC notification config |
 
 ### Per scope
@@ -79,6 +81,7 @@ then need the exception again).
 |---|---|---|
 | `roles/bigquery.dataViewer` | dataset `<project>.billing_export` | Read `gcp_focus_v1` and the export table it selects from (same dataset, so no authorized view is needed) - ingestion-service |
 | `roles/bigquery.jobUser` | project `<project>` | Run the ingestion queries; **jobs are billed to your project** |
+| `roles/bigquery.readSessionUser` | project `<project>` | BigQuery Storage Read API: download large query results in parallel. Gives no access to data by itself |
 | `roles/serviceusage.serviceUsageConsumer` | project `<project>` | `serviceusage.services.use`: every Symbol call sets `<project>` as quota project (`x-goog-user-project`) |
 | `roles/browser` | scope | List/get projects and folders (budget scopes, billing info, hierarchy) - budget-system, cloud-api-rec |
 | `roles/compute.viewer` | scope | Instances, disks, addresses, zones/regions - inventory-collector, cloud-api-rec |
@@ -87,7 +90,7 @@ then need the exception again).
 | `roles/storage.bucketViewer` | scope | `storage.buckets.get` / `storage.buckets.list` only: bucket metadata for inventory-collector. No object listing or reading, no bucket IAM policy. Google lists this role as Beta ([role reference](https://cloud.google.com/iam/docs/roles-permissions/storage)) |
 
 APIs enabled in `<project>` (with `disable_on_destroy = false`, never switched off):
-`bigquery`, `cloudasset`, `cloudbilling`, `cloudresourcemanager`, `compute`,
+`bigquery`, `bigquerystorage`, `cloudasset`, `cloudbilling`, `cloudresourcemanager`, `compute`,
 `recommender`, `serviceusage`, `storage` (`.googleapis.com`). Because every call uses
 `<project>` as quota project, these must be enabled **there**, whatever the scope.
 
@@ -95,12 +98,25 @@ Billing-account level CUD recommendations (`roles/recommender.billingAccountCudV
 granted on a billing account) are **not** granted: Symbol v1 reads project-level
 recommenders only.
 
+### finops with `--recommendations-export`
+
+| Member | Role | On | Why |
+|---|---|---|---|
+| `symbol-rec-export@<project>` (new, **no key**) | `roles/recommender.exporter` | the organisation | Google checks it at each daily export |
+| `symbol-rec-export@<project>` | custom role `symbolRecExport_<suffix>`: `bigquery.transfers.get`, `bigquery.transfers.update`, `bigquery.jobs.create` | project `<project>` | Run the transfer |
+| `symbol-rec-export@<project>` | `roles/bigquery.dataOwner` | dataset `symbol_recommendations` only | Write the export tables |
+| FinOps identity | `roles/bigquery.dataViewer` | dataset `symbol_recommendations` only | Read the recommendations - cloud-api-rec |
+
+API `bigquerydatatransfer` enabled in `<project>`. Destroy deletes the dataset: it only
+holds Google's copy.
+
 ### monitoring: observability identity
 
 | Role | On | Why |
 |---|---|---|
 | `roles/pubsub.subscriber` | subscription `symbol-monitoring-sub` | Consume audit-log events (StreamingPull, ack) - monitoring-service |
 | `roles/pubsub.subscriber` | subscription `symbol-scc-sub` (`--scc` only) | Consume SCC findings |
+| `roles/pubsub.viewer` | the same subscriptions only | Read their settings, so Symbol can say what is wrong when no event arrives |
 | `roles/browser` | the folder or organisation (`--scope folder:`/`organization:`, and only when neither FinOps nor Security is set up) | Names and ids of the folders and projects below the scope, for the access scope's "Cloud structure" connection. With FinOps, `symbol-finops` reads them (its `roles/browser`); with Security, the observability identity's `roles/viewer` does |
 
 Grants to Google-managed service agents (not to Symbol):
@@ -122,6 +138,11 @@ publish to the topics.
 | `roles/iam.securityReviewer` | List and read every IAM allow policy (`getIamPolicy` on all resource types) |
 | `roles/cloudasset.viewer` | `searchAllResources`, `searchAllIamPolicies` across the scope |
 | `roles/storage.bucketViewer` | `storage.buckets.get`: each bucket's configuration (public access prevention, uniform access, versioning, logging, retention). None of the roles above grants it. No object listing or reading ([role reference](https://cloud.google.com/iam/docs/roles-permissions/storage)) |
+
+| Custom role `symbolSccRead_<suffix>`: `securitycentermanagement.securityCenterServices.list`, `securitycenter.findings.list` | Which Security Command Center services are on, and the active findings. Created in the project, or in the organisation with a folder or organisation scope. The suffix comes from the setup session: Google keeps a deleted role's id reserved for up to 37 days |
+
+APIs enabled in `<project>`: `cloudasset`, `cloudresourcemanager`, `iam`, `securitycenter`,
+`securitycentermanagement`. Enabling the last two does not activate Security Command Center.
 
 ### The identities themselves
 

@@ -32,7 +32,7 @@ variable "setup_session_id" {
 
 variable "template_version" {
   type        = string
-  default     = "gcp-v2.0.2"
+  default     = "gcp-v2.2.0"
   description = "Version of this template. Must equal the git tag Symbol pinned in the launch command."
 
   validation {
@@ -196,6 +196,18 @@ variable "enable_scc" {
   type        = bool
   default     = false
   description = "Monitoring: also stream active Security Command Center findings to Symbol (organization scope only; SCC must be activated)."
+}
+
+variable "create_scc_read_role" {
+  type        = bool
+  default     = true
+  description = "Security: create and grant a custom role with two read permissions on Security Command Center. symbol-setup.sh turns it off when you may not create roles at the scope; only the Security Command Center checks are then missing."
+}
+
+variable "enable_recommendations_export" {
+  type        = bool
+  default     = false
+  description = "FinOps, organization scope: let Google export the organisation's recommendations to BigQuery every day, in a dataset only Symbol's FinOps identity is given (symbol-setup.sh --recommendations-export)."
 }
 
 variable "destroy_mode" {

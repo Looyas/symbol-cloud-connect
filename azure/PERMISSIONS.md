@@ -44,18 +44,26 @@ Without it nothing fails: the script warns, prints the one command a directory
 administrator can run later, and everything else is connected. `--no-structure` skips the
 step altogether.
 
+### Optional: Microsoft Entra ID (security scan)
+
+**Global Administrator** or **Privileged Role Administrator**, to grant the five read-only
+Microsoft Graph permissions listed in §2, *Microsoft Entra ID*. The script asks separately,
+after everything else is connected. Answer No, pass `--no-entra`, or lack the role: nothing
+fails, and the script prints the command an administrator can run later.
+
 ## 2. What Symbol gets
 
-Two applications in **your** directory, which **you own**. Both are read-only, and neither
-holds a single Microsoft Graph permission — so neither can read anything in the directory
-itself.
+Two applications in **your** directory, which **you own**. Both are read-only. Neither can
+read the directory itself, unless you accept the optional Microsoft Entra ID step for
+`Symbol Observability`.
 
 ### `Symbol Finops`
 
 | Role | Scope | Why |
 |---|---|---|
 | `Storage Blob Data Reader` | the export's **storage account** | Reads the FOCUS 1.0 export (cost ingestion) |
-| `Cost Management Reader` | the subscription | Cost queries and Advisor recommendations |
+| `Cost Management Reader` | the subscription | Cost queries |
+| `Reader` | the subscription | Advisor recommendations, and the name, type, region and tags of the resources costs belong to (Resource Graph). Configuration only: no data, no keys |
 
 The blob role is scoped to the storage **account**. Container scope would be tighter,
 and azure-v1.0.1 used it — but the Terraform provider creates a container-scoped
@@ -75,6 +83,23 @@ share, or let the setup make its own.
 | `Azure Event Hubs Data Receiver` | the **hub** | Receives Activity Log events. Receive only — it cannot write to the hub or manage it |
 
 All four are built-in Azure roles. None of them can change anything.
+
+### Microsoft Entra ID (security scan) — optional, asked separately, outside Terraform
+
+Microsoft Graph application permissions, held by `Symbol Observability`:
+
+| Permission | Why |
+|---|---|
+| `Directory.Read.All` | Users, groups and directory roles: who is an administrator, guest accounts |
+| `Policy.Read.All` | Conditional access, authorization and security-default policies |
+| `AuditLog.Read.All` | Sign-in activity, to find accounts nobody uses, and the MFA registration report |
+| `UserAuthenticationMethod.Read.All` | Which users have MFA methods registered |
+| `Application.Read.All` | App registrations: expired or long-lived secrets and certificates |
+
+They cover the **whole directory**, not one subscription, which is why they are a separate
+question. All are read-only. `--destroy` deletes the application and the permissions with
+it. To withdraw them earlier: *Microsoft Entra ID → Enterprise applications → Symbol
+Observability → Permissions*.
 
 ### Cloud structure (access scope) — best effort, outside Terraform
 
@@ -109,7 +134,8 @@ Registering one that is already registered changes nothing.
 
 ## 5. What is NEVER asked for
 
-- **No Graph application permission**, on either application.
+- **No Graph application permission without your separate yes**, and never one that writes.
+  `Symbol Finops` gets none at all.
 - **No write role**, anywhere.
 - **No Defender plan is enabled.** `Microsoft.Security/pricings` is billed per resource per
   month; Defender is read where you already run it and turned on never.

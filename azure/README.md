@@ -38,26 +38,28 @@ touched.
 | Module | Created | Role granted |
 |---|---|---|
 | `signin` | **nothing** — Symbol needs the directory id, which it already has | — |
-| `finops` | storage account, container, FOCUS 1.0 export | `Storage Blob Data Reader` on the **storage account**, `Cost Management Reader` on the subscription |
+| `finops` | storage account, container, FOCUS 1.0 export | `Storage Blob Data Reader` on the **storage account**, `Cost Management Reader` and `Reader` on the subscription |
 | `monitoring` | Event Hubs namespace (Standard), hub, consumer group `symbol-monitoring`, diagnostic setting `symbol-activity-log` | `Azure Event Hubs Data Receiver` on the **hub** |
-| `security` | nothing | `Reader`, `Security Reader`, `Monitoring Reader` on the subscription |
+| `security` | nothing | `Reader`, `Security Reader`, `Monitoring Reader` on the subscription; optionally, read access to Microsoft Entra ID |
 
 Plus, for any data module: **`Symbol Finops`** and **`Symbol Observability`** — two
 applications in your directory, each with one client secret, owned by you.
 
 ### Two applications, not one
 
-`Symbol Finops` reads a blob container and the cost APIs. `Symbol Observability` reads the
+`Symbol Finops` reads a blob container, the cost APIs and resource names. `Symbol Observability` reads the
 subscription, Defender and an Event Hub. A single application would hold the union of both
-role sets, so a leak of the ingestion credential would also carry read access to every
-resource in the subscription. Symbol stores them in separate vault paths and rotates them
+role sets, so a leak of the ingestion credential would also carry Defender findings, the
+Activity Log and, if you granted it, your directory. Symbol stores them in separate vault paths and rotates them
 independently.
 
-### Neither application gets a Graph permission
+### Reading Microsoft Entra ID is a separate question
 
-Everything Symbol reads is authorised by **Azure RBAC on the subscription**, never by a
-Microsoft Graph permission. So neither application needs admin consent, and neither can
-read anything in your directory.
+Everything the template itself grants is **Azure RBAC on the subscription**. With the
+security module, the script then asks whether `Symbol Observability` may also read your
+directory, through five read-only Microsoft Graph permissions. Compliance checks on users,
+MFA, conditional access and app registrations need them. Answer No (or pass `--no-entra`)
+and only those checks report missing permission. See [PERMISSIONS.md](PERMISSIONS.md).
 
 Sign-in is the exception, and it is a different application: members sign in through
 **Symbol's own multi-tenant application**, which a Global Administrator must grant admin
@@ -80,6 +82,7 @@ about GuardDuty and Security Hub. The CIS scan runs without it, on Resource Grap
 | `--secret-months <1-24>` | `12` | How long each client secret is valid |
 | `--rotate finops\|observability` | — | Replace one secret; paste the new code straight away |
 | `--no-structure` | — | Do not grant `Management Group Reader` on the Tenant Root Group. Symbol then sees this subscription, not your management groups, when scoping access — see [PERMISSIONS.md](PERMISSIONS.md) |
+| `--no-entra` | — | Do not ask for read access to Microsoft Entra ID. The security scan's Entra ID checks then report missing permission |
 | `--destroy` | — | Remove everything this template created |
 | `--yes` | — | Skip the confirmation prompt |
 

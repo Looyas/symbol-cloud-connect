@@ -192,10 +192,11 @@ def test_every_assignment_names_a_service_principal():
 # -- 3. the identities -----------------------------------------------------------------
 
 
-def test_the_applications_are_single_tenant_and_hold_no_graph_permission():
+def test_the_applications_are_single_tenant_and_declare_no_graph_permission():
     identity = _read("modules", "identity", "main.tf")
     assert 'sign_in_audience = "AzureADMyOrg"' in identity
-    # required_resource_access is how a Graph permission is declared. There is none.
+    # required_resource_access is how a Graph permission is declared. There is none: the
+    # optional ones are granted by symbol-setup.sh after a separate question (section 7).
     assert "required_resource_access" not in identity
     assert "app_role_assignment_required = false" in identity
 
@@ -642,6 +643,144 @@ def test_destroy_leaves_alone_what_it_cannot_see(tmp_path, scenario):
     out, calls = _run(tmp_path, scenario, "revoke_structure_read")
     assert "rc=0" in out and "WARNING" not in out
     assert [c.split()[3] for c in calls] == ["list"]
+
+
+# -- 7. read access to Microsoft Entra ID (security scan), outside Terraform ----------------
+#
+# Step 6c of symbol-setup.sh. It covers the whole directory, so it is its own question, it
+# never stops the setup, and it can only ever read.
+
+GRAPH_SP = "99999999-8888-7777-6666-555555555555"
+
+_ENTRA_HARNESS = r'''
+set -euo pipefail
+source ./lib.sh
+TENANT="11111111-2222-3333-4444-555555555555"
+MODULES="${FAKE_MODULES:-security}"
+sleep() { echo "SLEEP $*" >&2; }
+confirm() { echo "ASKED $1" >&2; [[ "${ANSWER:-yes}" == yes ]]; }
+tf_output() { printf '%s' "${FAKE_OID}"; }
+az() {
+  echo "AZ $*" >> az.log
+  case "$*" in
+    "ad sp show"*) printf '%s\n' "${FAKE_GRAPH}"; return 0 ;;
+    *"--method GET"*) printf '%s\n' "${HELD:-}"; return 0 ;;
+  esac
+  case "${SCENARIO}" in
+    ok) return 0 ;;
+    exists) echo "ERROR: Permission being assigned already exists on the object" >&2; return 1 ;;
+    denied) echo "ERROR: Forbidden (Authorization_RequestDenied) Insufficient privileges" >&2; return 1 ;;
+    late) [[ $(grep -c POST az.log) -ge 3 ]] && return 0
+          echo "ERROR: Request_ResourceNotFound: Resource does not exist" >&2; return 1 ;;
+    never) echo "ERROR: Request_ResourceNotFound: Resource does not exist" >&2; return 1 ;;
+  esac
+}
+eval "${CASE_FN}"
+echo "rc=$?"
+'''
+
+
+def _graph_permissions() -> dict[str, str]:
+    block = _script().split("readonly GRAPH_PERMISSIONS=(", 1)[1].split("\n)", 1)[0]
+    return dict(re.findall(r'"([A-Za-z.]+)=([0-9a-f-]{36})"', block))
+
+
+def _entra(tmp_path: Path, scenario: str, function: str = "grant_entra_read", **env: str):
+    lines = _script().rstrip("\n").splitlines()
+    (tmp_path / "lib.sh").write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8", newline="\n")
+    (tmp_path / "harness.sh").write_text(_ENTRA_HARNESS, encoding="utf-8", newline="\n")
+    (tmp_path / "az.log").write_text("", encoding="utf-8")
+    full = {**os.environ, "SCENARIO": scenario, "CASE_FN": function, "FAKE_OID": OID,
+            "FAKE_GRAPH": GRAPH_SP, **env}
+    result = subprocess.run([_bash(), "harness.sh"], cwd=tmp_path, env=full,
+                            capture_output=True, text=True, timeout=60)
+    calls = (tmp_path / "az.log").read_text(encoding="utf-8").splitlines()
+    out = result.stdout + re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+    return out, [c for c in calls if "--method POST" in c], calls
+
+
+def test_the_graph_permissions_only_read():
+    permissions = _graph_permissions()
+    assert len(permissions) == 5
+    assert all(name.endswith(".Read.All") for name in permissions)
+
+
+def test_the_entra_step_is_after_the_apply_and_never_stops_the_setup():
+    main = _main()
+    assert main.index("plan_and_apply") < main.index("grant_entra_read") < main.index("print_code")
+    body = _function(_script(), "grant_entra_read")
+    assert "die " not in body and "exit " not in body
+    header = _script().split("\nset -euo pipefail", 1)[0]
+    assert "[--no-entra]" in header and "--no-entra" in header.split("Steps:", 1)[1]
+
+
+def test_entra_grants_each_permission_once_after_a_yes(tmp_path):
+    out, posts, _ = _entra(tmp_path, "ok")
+    assert "rc=0" in out and "ASKED Grant them now?" in out and "readable by Symbol" in out
+    assert len(posts) == 5
+    for call, role in zip(posts, _graph_permissions().values()):
+        assert f"/servicePrincipals/{OID}/appRoleAssignments" in call
+        body = json.loads(re.search(r"--body (\{.*\})", call).group(1))
+        assert body == {"principalId": OID, "resourceId": GRAPH_SP, "appRoleId": role}
+
+
+def test_entra_only_asks_for_what_is_missing(tmp_path):
+    roles = list(_graph_permissions().values())
+    out, posts, _ = _entra(tmp_path, "ok", HELD="\n".join(roles[:4]))
+    assert len(posts) == 1 and roles[4] in posts[0]
+    out, posts, _ = _entra(tmp_path, "ok", HELD="\n".join(roles))
+    assert posts == [] and "ASKED" not in out and "already readable" in out
+
+
+def test_entra_no_skips_it_and_prints_a_command_that_works(tmp_path):
+    out, posts, _ = _entra(tmp_path, "ok", ANSWER="no")
+    assert "rc=0" in out and posts == [] and "WARNING" not in out
+    command = out.split("set up again:\n", 1)[1].split("\nUntil then", 1)[0]
+    # Run the printed command itself, against the same stub: it must make the five grants.
+    out, posts, _ = _entra(tmp_path, "ok", command)
+    assert "rc=0" in out and len(posts) == 5
+    body = json.loads(re.search(r"--body (\{.*\})", posts[0]).group(1))
+    assert body == {"principalId": OID, "resourceId": GRAPH_SP,
+                    "appRoleId": next(iter(_graph_permissions().values()))}
+
+
+def test_entra_refusal_warns_once_and_carries_on(tmp_path):
+    out, posts, _ = _entra(tmp_path, "denied")
+    assert "rc=0" in out and out.count("WARNING") == 1 and "Everything else is connected" in out
+    assert len(posts) == 1, "a refusal is not retried, and the other four would fail the same way"
+
+
+def test_entra_waits_for_a_new_application_and_accepts_an_existing_grant(tmp_path):
+    out, posts, _ = _entra(tmp_path, "late")
+    assert "readable by Symbol" in out and len(posts) == 7 and out.count("SLEEP 15") == 2
+    out, posts, _ = _entra(tmp_path, "never")
+    assert "rc=0" in out and "WARNING" in out and len(posts) == 4
+    out, posts, _ = _entra(tmp_path, "exists")
+    assert "readable by Symbol" in out and len(posts) == 5 and "WARNING" not in out
+
+
+@pytest.mark.parametrize("env, function", [
+    ({}, "NO_ENTRA=true; grant_entra_read"),
+    ({"FAKE_MODULES": "finops,monitoring"}, "grant_entra_read"),
+    ({"FAKE_GRAPH": ""}, "grant_entra_read"),
+    ({"FAKE_OID": "not-a-guid; id"}, "grant_entra_read"),
+])
+def test_entra_grants_nothing_when_opted_out_or_unreadable(tmp_path, env, function):
+    out, posts, _ = _entra(tmp_path, "ok", function, **env)
+    assert "rc=0" in out and posts == [] and "ASKED" not in out
+
+
+@pytest.mark.skipif(not CONNECTIONS.exists(),
+                    reason="connections-service is not checked out next to this repository")
+def test_the_graph_permissions_are_the_manual_guides():
+    sys.path.insert(0, str(CONNECTIONS))
+    try:
+        from app.setup.providers import azure as adapter  # noqa: PLC0415
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"connections-service is not importable here: {exc}")
+    finally:
+        sys.path.remove(str(CONNECTIONS))
+    assert _graph_permissions() == dict(adapter.GRAPH_APPLICATION_PERMISSIONS)
 
 
 @pytest.mark.skipif(not CONNECTIONS.exists(),

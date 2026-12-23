@@ -13,6 +13,9 @@
 # These three roles are shared by the Monitoring and Security modules: both are read
 # by symbol-observability, and either module alone needs the same subscription-wide
 # read. They are assigned once, here, whenever that identity exists.
+#
+# Entra ID (users, MFA, policies) is behind Microsoft Graph, which these roles do not
+# reach: symbol-setup.sh asks for that read separately (step 6c).
 ###############################################################################
 
 locals {

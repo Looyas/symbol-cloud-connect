@@ -3,6 +3,26 @@
 All notable changes to the Azure template. Versions are `azure-vMAJOR.MINOR.PATCH` and a
 release is immutable: a published tag is never moved, and the registry pins its commit.
 
+## [azure-v1.2.0] — 2026-12-23
+
+### Added
+
+- **Read access to Microsoft Entra ID, for the security scan (optional).** After the apply,
+  `symbol-setup.sh` asks separately whether to grant `Symbol Observability` five read-only
+  Microsoft Graph permissions: `Directory.Read.All`, `Policy.Read.All`,
+  `AuditLog.Read.All`, `UserAuthenticationMethod.Read.All`, `Application.Read.All`.
+  Compliance frameworks check users, MFA, conditional access and app registrations, which
+  no Azure role reaches. It takes a Global or Privileged Role Administrator. Answer No, or
+  lack the role, and the setup carries on: the script prints the command to run later.
+- **`--no-entra`** skips that step without asking.
+
+### Permissions
+
+- **`Reader` on the subscription for `Symbol Finops`.** Advisor recommendations and
+  Resource Graph need it; `Cost Management Reader` reaches neither. Configuration only, no
+  data and no keys.
+- The five Microsoft Graph permissions above, only when you accept them.
+
 ## [azure-v1.1.0] — 2026-12-10
 
 ### Added

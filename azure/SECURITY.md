@@ -60,14 +60,15 @@ only ever shown on the setup page, while signed in to Symbol — it is never ema
 ## Least privilege
 
 - Two applications, not one, so a leak of the ingestion credential does not also carry
-  subscription-wide read. See [PERMISSIONS.md](PERMISSIONS.md).
+  Defender findings, the Activity Log or the directory. See [PERMISSIONS.md](PERMISSIONS.md).
 - `Storage Blob Data Reader` is scoped to the storage **account** the setup creates,
   which holds the export and nothing else. Container scope is tighter and the
   provider cannot complete it (see PERMISSIONS.md); with `--existing-export` the
   account is yours and may hold more, which is the one case to weigh.
 - `Azure Event Hubs Data Receiver` is scoped to the **hub**, and is receive-only.
-- Neither application holds a Microsoft Graph permission, so neither needs admin consent
-  and neither can read the directory.
+- The template declares no Microsoft Graph permission. The script grants five read-only ones
+  to `Symbol Observability` only when an administrator says yes to that question; without
+  them neither application can read the directory.
 - Symbol reads the export with an **Entra token** as `Symbol Finops`, never with an
   account key.
 

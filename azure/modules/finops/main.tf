@@ -1,5 +1,5 @@
 ###############################################################################
-# FinOps: a FOCUS 1.0 export in blob storage, and the two roles that read it.
+# FinOps: a FOCUS 1.0 export in blob storage, and the roles that read it.
 #
 # WHY azapi AND NOT azurerm
 # -------------------------
@@ -181,7 +181,7 @@ resource "azapi_resource" "focus_export" {
 }
 
 ###############################################################################
-# What symbol-finops may do. Two roles, both read-only.
+# What symbol-finops may do. Three roles, all read-only.
 ###############################################################################
 
 # The export's blobs. Scoped to the storage ACCOUNT, and that is a retreat from
@@ -208,13 +208,24 @@ resource "azurerm_role_assignment" "blob_reader" {
   depends_on = [azurerm_storage_container.export]
 }
 
-# The cost and recommendation APIs (Cost Management queries, Advisor): read-only, and
-# needed by the recommendations reader as well as ingestion.
+# The cost API (Cost Management queries): read-only.
 resource "azurerm_role_assignment" "cost_reader" {
   scope                = var.subscription_scope
   role_definition_name = "Cost Management Reader"
   principal_id         = var.principal_id
   principal_type       = "ServicePrincipal"
 
-  description = "Symbol FinOps reads cost data and recommendations."
+  description = "Symbol FinOps reads cost data."
+}
+
+# Advisor recommendations, and Resource Graph: the name, type, region and tags of the
+# resources the costs belong to. Cost Management Reader reaches neither. Configuration
+# only: Reader has no access to data or keys.
+resource "azurerm_role_assignment" "reader" {
+  scope                = var.subscription_scope
+  role_definition_name = "Reader"
+  principal_id         = var.principal_id
+  principal_type       = "ServicePrincipal"
+
+  description = "Symbol FinOps reads Advisor recommendations and the resources costs belong to."
 }

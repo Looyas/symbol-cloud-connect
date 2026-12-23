@@ -9,14 +9,15 @@
 #     --modules signin,finops,monitoring,security [--subscription <guid>] \
 #     [--location westeurope] [--existing-export <account>/<rg>/<container>/<dir>/<name>] \
 #     [--existing-eventhub <namespace>/<rg>/<hub>] \
-#     [--rotate finops|observability] [--no-structure] [--yes]
+#     [--rotate finops|observability] [--no-structure] [--no-entra] [--yes]
 #
 #   azure/symbol-setup.sh --destroy --org <org> [--subscription <guid>] [--yes]
 #
 # Steps: 1 environment, 2 subscription and directory, 3 the directory's app-registration
 # policy, 4 resource providers, 5 state storage + init, 6 plan / confirm / apply,
 # 6b read access to the tenant's management groups for access scope (best effort; skip
-# it with --no-structure), 7 the connection code. The code is SECRET: it carries the
+# it with --no-structure), 6c read access to Microsoft Entra ID for the security scan (asked
+# separately, best effort; skip it with --no-entra), 7 the connection code. The code is SECRET: it carries the
 # client secret of each application Symbol will sign in as. It is printed once, for
 # Symbol, and never written to a file by this script.
 set -euo pipefail
@@ -40,6 +41,20 @@ readonly STRUCTURE_ROLE="Management Group Reader"
 readonly STRUCTURE_ATTEMPTS=4
 readonly STRUCTURE_WAIT_SECONDS=15
 
+#: Microsoft Graph, and the read-only application permissions the security scan's Entra ID
+#: checks use. The ids are Microsoft's, the same in every directory. Must match
+#: GRAPH_APPLICATION_PERMISSIONS in connections-service (app/setup/providers/azure.py).
+readonly GRAPH_APP_ID="00000003-0000-0000-c000-000000000000"
+readonly GRAPH_URL="https://graph.microsoft.com/v1.0"
+readonly GRAPH_PERMISSIONS=(
+  "Directory.Read.All=7ab1d382-f21e-4acd-a863-ba3e13f7da61"
+  "Policy.Read.All=246dd0d5-5bd0-4def-940b-0421030a5b68"
+  "AuditLog.Read.All=b0afded3-3588-46d8-8b3d-9842eff778da"
+  "UserAuthenticationMethod.Read.All=38d9df27-64da-44fd-b7c5-a6fbac20248f"
+  "Application.Read.All=9a5d68dd-52b0-4cc2-bd40-abcf44ac3a30"
+)
+readonly RE_GUID='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
 # Resource providers every module needs registered. Registering one already registered
 # changes nothing.
 readonly REQUIRED_PROVIDERS=(
@@ -59,6 +74,7 @@ ROTATE=""
 DESTROY="false"
 ASSUME_YES="false"
 NO_STRUCTURE="false"
+NO_ENTRA="false"
 EXISTING_EXPORT=""
 EXISTING_EVENTHUB=""
 SECRET_MONTHS="12"
@@ -147,6 +163,7 @@ parse_args() {
       --rotate) need_value "$1" "$#"; ROTATE="$2"; shift 2 ;;
       --destroy) DESTROY="true"; shift ;;
       --no-structure) NO_STRUCTURE="true"; shift ;;
+      --no-entra) NO_ENTRA="true"; shift ;;
       --yes) ASSUME_YES="true"; shift ;;
       -h | --help) usage; exit 0 ;;
       *) die "Unknown argument: $1" ;;
@@ -683,6 +700,111 @@ revoke_structure_read() {
   return 0
 }
 
+# ---------------------------------------------------------------------------
+# Step 6c: read access to Microsoft Entra ID (security scan)
+#
+# Compliance frameworks also check the directory: users, MFA, conditional access, app
+# registrations. That data is behind Microsoft Graph, not Azure RBAC, so the roles on the
+# subscription do not reach it.
+#
+# Asked on its own, after the apply: it covers the whole directory, not one subscription,
+# and needs a Global or Privileged Role Administrator. Outside Terraform for the reasons
+# of step 6b. The permissions are assigned directly to the service principal, so they do
+# not appear in the application's manifest, which Terraform owns and would reset. They
+# disappear with the application on --destroy.
+#
+# Best effort: without them, only the Entra ID checks report missing permission.
+# ---------------------------------------------------------------------------
+
+entra_manual_command() { # principal graph-principal role-id...
+  local principal="$1" graph="$2"
+  shift 2
+  printf '  for role in %s; do\n' "$*"
+  printf '    az rest --method POST --url "%s/servicePrincipals/%s/appRoleAssignments" %s\n' "${GRAPH_URL}" "${principal}" "\\"
+  # shellcheck disable=SC2016  # ${role} is for the shell that runs the printed command.
+  printf '      --body "{\\"principalId\\": \\"%s\\", \\"resourceId\\": \\"%s\\", \\"appRoleId\\": \\"${role}\\"}" -o none\n' "${principal}" "${graph}"
+  printf '  done\n'
+}
+
+print_entra_manual() { # principal graph-principal role-id...
+  printf '%s\n' "A Global Administrator or Privileged Role Administrator can grant them at any time, from
+Azure Cloud Shell -- nothing has to be set up again:
+$(entra_manual_command "$@")
+Until then, the Entra ID checks report missing permission. The rest of the scan runs." >&2
+}
+
+grant_entra_read() {
+  has_module security || return 0
+  if [[ "${NO_ENTRA}" == "true" ]]; then
+    note "Microsoft Entra ID: skipped (--no-entra). The Entra ID checks will report missing permission."
+    return 0
+  fi
+
+  local principal graph held entry role attempt output=""
+  local -a names=() missing=()
+  # With the security module this is Symbol Observability (outputs.tf).
+  principal="$(structure_principal)"
+  graph="$(az ad sp show --id "${GRAPH_APP_ID}" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "${principal}" || ! "${graph}" =~ ${RE_GUID} ]]; then
+    warn "Microsoft Graph could not be read in this directory, so Symbol's Entra ID checks are not set up. Everything else is connected."
+    return 0
+  fi
+
+  held="$(az rest --method GET --url "${GRAPH_URL}/servicePrincipals/${principal}/appRoleAssignments" \
+    --query 'value[].appRoleId' -o tsv 2>/dev/null || true)"
+  for entry in "${GRAPH_PERMISSIONS[@]}"; do
+    # The ids above are lower case.
+    if [[ "${held,,}" != *"${entry#*=}"* ]]; then
+      names+=("${entry%%=*}")
+      missing+=("${entry#*=}")
+    fi
+  done
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    info "Microsoft Entra ID: already readable by Symbol"
+    return 0
+  fi
+
+  info "The security scan can also check Microsoft Entra ID (optional)"
+  note "Read-only Microsoft Graph permissions for Symbol Observability: ${names[*]}"
+  note "They cover the whole directory: users, groups, sign-in logs and methods, policies, app registrations."
+  note "Symbol cannot change anything there. You need Global or Privileged Role Administrator."
+  if ! confirm "Grant them now? Answering No skips this step only."; then
+    note "Microsoft Entra ID: skipped."
+    print_entra_manual "${principal}" "${graph}" "${missing[@]}"
+    return 0
+  fi
+
+  for role in "${missing[@]}"; do
+    for ((attempt = 1; attempt <= STRUCTURE_ATTEMPTS; attempt++)); do
+      if output="$(az rest --method POST --url "${GRAPH_URL}/servicePrincipals/${principal}/appRoleAssignments" \
+          --body "{\"principalId\": \"${principal}\", \"resourceId\": \"${graph}\", \"appRoleId\": \"${role}\"}" \
+          -o none 2>&1)"; then
+        continue 2
+      fi
+      case "${output}" in
+        *"already exists"*) continue 2 ;;
+        *Request_ResourceNotFound* | *"does not exist"*)
+          if ((attempt < STRUCTURE_ATTEMPTS)); then
+            note "The new application is not visible to Microsoft Graph yet; retrying in ${STRUCTURE_WAIT_SECONDS}s"
+            sleep "${STRUCTURE_WAIT_SECONDS}"
+            continue
+          fi ;;
+      esac
+      case "${output}" in
+        *Authorization_RequestDenied* | *"Insufficient privileges"* | *Forbidden*)
+          warn "You cannot grant Microsoft Graph permissions in this directory, so Symbol's Entra ID checks are not set up yet. Everything else is connected." ;;
+        *)
+          warn "The Microsoft Graph permissions could not be granted. Everything else is connected."
+          note "Microsoft said: $(printf '%s' "${output}" | tail -n 1 | cut -c1-300)" ;;
+      esac
+      print_entra_manual "${principal}" "${graph}" "${missing[@]}"
+      return 0
+    done
+  done
+  info "Microsoft Entra ID: readable by Symbol"
+  return 0
+}
+
 destroy() {
   warn "This removes the Symbol applications, their secrets, the role assignments, and the export and Event Hub this template created in subscription ${SUBSCRIPTION}."
   if ! confirm "Destroy everything Symbol Cloud Connect created?"; then
@@ -741,6 +863,7 @@ main() {
   write_var_file
   plan_and_apply
   grant_structure_read
+  grant_entra_read
   print_code
 }
 

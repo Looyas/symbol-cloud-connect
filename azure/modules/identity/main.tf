@@ -38,9 +38,9 @@ resource "azuread_application" "this" {
   sign_in_audience = "AzureADMyOrg"
 
   # No API permissions at all. Everything Symbol reads is authorised by AZURE RBAC on
-  # the subscription (modules/finops, monitoring, security), never by a Microsoft Graph
-  # permission -- so this application needs no admin consent and can read nothing in
-  # the directory itself.
+  # the subscription (modules/finops, monitoring, security). The Microsoft Entra ID
+  # checks of the security scan need read-only Microsoft Graph permissions: they are an
+  # optional step of symbol-setup.sh, which asks first, and are never requested here.
   owners = [var.owner_object_id]
 
   lifecycle {

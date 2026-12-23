@@ -56,7 +56,7 @@ variable "monitoring_compartment_id" {
 variable "scan_compartment_id" {
   type        = string
   default     = null
-  description = "Compartment the security scan is limited to; null means the tenancy."
+  description = "Compartment the security scan is limited to; null means the tenancy. Identity, budget and Cloud Guard reads stay at the tenancy: these only exist at the root."
 }
 
 variable "freeform_tags" {
@@ -79,13 +79,23 @@ locals {
     "read cloud-guard-family in tenancy",
   ] : []
 
-  # Note: users and groups only exist in the root compartment. With a compartment scope
-  # the identity checks of the CIS scan return no data.
-  security_permissions = var.enable_security ? [for p in [
+  # Only exist at the tenancy root: a compartment scope would grant nothing, and the
+  # identity checks would return no data. Same split as _SECURITY_GRANTS in
+  # connections-service's app/setup/policies.py.
+  security_tenancy_permissions = [for p in [
     "inspect compartments",
     "inspect groups",
     "inspect policies",
     "read users",
+    "inspect usage-budgets",
+    "read cloud-guard-family",
+    "inspect dynamic-groups",
+    "inspect domains",
+    "inspect authentication-policies",
+  ] : "${p} in tenancy"]
+
+  # Follow the scan scope.
+  security_scope_permissions = [for p in [
     "inspect virtual-network-family",
     "inspect instance-family",
     "inspect volume-family",
@@ -94,11 +104,22 @@ locals {
     "read log-groups",
     "inspect alarms",
     "inspect tag-namespaces",
-    "inspect usage-budgets",
     "inspect vaults",
     "inspect keys",
-    "read cloud-guard-family",
-  ] : "${p} in ${local.scan_scope}"] : []
+    # Compliance checks beyond CIS.
+    "inspect secret-family",
+    "read metrics",
+    "inspect load-balancers",
+    "inspect cloudevents-rules",
+    "inspect ons-topics",
+    # Cloud asset inventory: Resource Search only returns what the caller may inspect.
+    "inspect all-resources",
+  ] : "${p} in ${local.scan_scope}"]
+
+  security_permissions = var.enable_security ? concat(
+    local.security_tenancy_permissions,
+    local.security_scope_permissions,
+  ) : []
 
   statements = [
     for p in distinct(concat(local.monitoring_permissions, local.security_permissions)) :

@@ -43,6 +43,12 @@ variable "extra_event_types" {
   description = "Additional event types forwarded to the stream."
 }
 
+variable "forward_audit_events" {
+  type        = bool
+  default     = true
+  description = "Send the tenancy's Audit log of the stack region to the Symbol stream."
+}
+
 variable "create_cloud_guard" {
   type        = string
   description = "auto or never (see root variables)."
@@ -150,6 +156,57 @@ resource "oci_events_rule" "this" {
   }
 
   depends_on = [oci_identity_policy.events]
+}
+
+###############################################################################
+# Audit: who changed what. Connector Hub copies the tenancy's Audit log to the same stream.
+# https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/latest/docs/r/sch_service_connector.html
+#
+# "_Audit_Include_Subcompartment" on the root compartment covers every compartment. The
+# Audit log is regional: only events of the STACK region arrive (IAM changes are recorded
+# in the home region).
+#
+# No filter task: the log also carries every read. Symbol drops those on receipt
+# (monitoring-service, parse.py). Filtering here needs a query on data.request.action,
+# which Oracle's log query reference for connectors does not document.
+#
+# The policy is the one the console offers when it creates a connector to a stream: only
+# connectors of this compartment, and only into this stream.
+###############################################################################
+
+resource "oci_identity_policy" "audit" {
+  provider       = oci.home
+  count          = var.forward_audit_events ? 1 : 0
+  compartment_id = var.tenancy_ocid
+  name           = "symbol-audit-policy"
+  description    = "Lets the Symbol service connector write the Audit log to the Symbol monitoring stream."
+  statements = [
+    "allow any-user to use stream-push in ${local.scope} where all {request.principal.type='serviceconnector', target.stream.id='${oci_streaming_stream.this.id}', request.principal.compartment.id='${var.compartment_id}'}",
+  ]
+  freeform_tags = var.freeform_tags
+}
+
+resource "oci_sch_service_connector" "audit" {
+  count          = var.forward_audit_events ? 1 : 0
+  compartment_id = var.compartment_id
+  display_name   = "symbol-audit-connector"
+  description    = "Copies the tenancy's Audit log to the Symbol monitoring stream."
+  freeform_tags  = var.freeform_tags
+
+  source {
+    kind = "logging"
+    log_sources {
+      compartment_id = var.tenancy_ocid
+      log_group_id   = "_Audit_Include_Subcompartment"
+    }
+  }
+
+  target {
+    kind      = "streaming"
+    stream_id = oci_streaming_stream.this.id
+  }
+
+  depends_on = [oci_identity_policy.audit]
 }
 
 ###############################################################################
@@ -311,6 +368,16 @@ output "cloud_guard_reporting_region" {
 output "event_types" {
   description = "Event types the Events rule forwards to the stream."
   value       = local.event_types
+}
+
+output "audit_forwarded" {
+  description = "True when the Audit log of the stack region is sent to the stream."
+  value       = var.forward_audit_events
+}
+
+output "audit_policy_statements" {
+  description = "Statements of symbol-audit-policy."
+  value       = tolist(flatten(oci_identity_policy.audit[*].statements))
 }
 
 output "cloud_guard_managed_by_symbol" {

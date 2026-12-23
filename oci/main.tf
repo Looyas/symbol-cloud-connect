@@ -115,13 +115,14 @@ module "monitoring" {
     oci.home = oci.home
   }
 
-  tenancy_ocid       = var.tenancy_ocid
-  region             = var.region
-  home_region        = local.home_region
-  compartment_id     = local.monitoring_compartment
-  extra_event_types  = var.extra_event_types
-  create_cloud_guard = var.create_cloud_guard
-  freeform_tags      = local.freeform_tags
+  tenancy_ocid         = var.tenancy_ocid
+  region               = var.region
+  home_region          = local.home_region
+  compartment_id       = local.monitoring_compartment
+  extra_event_types    = var.extra_event_types
+  forward_audit_events = var.forward_audit_events
+  create_cloud_guard   = var.create_cloud_guard
+  freeform_tags        = local.freeform_tags
 }
 
 module "signin" {

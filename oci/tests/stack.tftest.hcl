@@ -204,8 +204,13 @@ run "all_modules" {
   }
 
   assert {
-    condition     = length(module.observability[0].policy_statements) == 17
-    error_message = "Observability policy must have 2 monitoring + 16 security statements, deduplicated (read cloud-guard-family once)."
+    condition     = length(module.observability[0].policy_statements) == 26
+    error_message = "Observability policy must have 2 monitoring + 25 security statements, deduplicated (read cloud-guard-family once)."
+  }
+
+  assert {
+    condition     = module.monitoring[0].audit_forwarded && module.monitoring[0].audit_policy_statements == tolist(["allow any-user to use stream-push in tenancy where all {request.principal.type='serviceconnector', target.stream.id='ocid1.stream.oc1.eu-amsterdam-1.aaaaaaaamock', request.principal.compartment.id='${var.tenancy_ocid}'}"])
+    error_message = "The audit connector may only push to the Symbol stream, from its own compartment."
   }
 
   assert {
@@ -230,6 +235,42 @@ run "custom_service_user_email_domain" {
   assert {
     condition     = module.finops[0].email == "symbol-finops@it.acme.example" && module.observability[0].email == "symbol-observability@it.acme.example"
     error_message = "service_user_email_domain must be used for both service users."
+  }
+}
+
+# A scan compartment narrows the resource reads. What only exists at the tenancy root is
+# still read there, or the identity checks would return nothing.
+run "scan_compartment_keeps_identity_reads_at_the_tenancy" {
+  command = apply
+
+  providers = {
+    oci      = oci.mock
+    oci.home = oci.mock
+    http     = http
+  }
+
+  variables {
+    forward_audit_events = false
+    scan_compartment_id  = "ocid1.compartment.oc1..aaaaaaaascan"
+  }
+
+  assert {
+    condition = alltrue([for p in ["inspect compartments", "inspect groups", "inspect policies", "read users", "inspect usage-budgets", "read cloud-guard-family", "inspect dynamic-groups", "inspect domains", "inspect authentication-policies"] :
+      contains(module.observability[0].policy_statements, "allow group symbol-observability to ${p} in tenancy where request.networkSource.name='symbol'")
+    ])
+    error_message = "Tenancy-root reads must stay in tenancy whatever the scan compartment."
+  }
+
+  assert {
+    condition = alltrue([for p in ["read buckets", "inspect secret-family", "read metrics", "inspect load-balancers", "inspect cloudevents-rules", "inspect ons-topics", "inspect all-resources"] :
+      contains(module.observability[0].policy_statements, "allow group symbol-observability to ${p} in compartment id ocid1.compartment.oc1..aaaaaaaascan where request.networkSource.name='symbol'")
+    ])
+    error_message = "Resource reads must follow the scan compartment."
+  }
+
+  assert {
+    condition     = !module.monitoring[0].audit_forwarded && length(module.monitoring[0].audit_policy_statements) == 0
+    error_message = "forward_audit_events = false must create no connector and no policy."
   }
 }
 

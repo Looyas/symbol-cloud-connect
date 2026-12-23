@@ -1,4 +1,4 @@
-# Permissions granted by the stack (oci-v1.0.4)
+# Permissions granted by the stack (oci-v1.2.0)
 
 All policies are attached to the **root compartment** and created in the **home region**.
 `<C>` stands for `where request.networkSource.name='symbol'`: the statement only applies to
@@ -37,13 +37,20 @@ get a UPST with **their own** OCI permissions. Symbol creates no policy for them
 | `allow group symbol-finops to read audit-events in tenancy <C>` | Attribute cost changes to the events that caused them. |
 | `allow group symbol-finops to read optimizer-api-family in tenancy <C>` | Cloud Advisor recommendations (Cloud Advisor must be enabled). |
 
-## monitoring: `symbol-observability-policy` (part) and `symbol-events-policy`
+## monitoring: `symbol-observability-policy` (part), `symbol-events-policy` and `symbol-audit-policy`
 
 | Statement | Reason |
 |---|---|
 | `allow group symbol-observability to use stream-pull in compartment id <monitoring compartment> <C>` (`in tenancy` when the stream is in the root) | Consume the Symbol stream: `GetMessages`, `CreateCursor`, `CreateGroupCursor`, `ConsumerCommit`/`Heartbeat`. Cannot write and cannot read other streams' metadata. |
 | `allow group symbol-observability to read cloud-guard-family in tenancy <C>` | Backfill of Cloud Guard problems that were already open (`ListProblems`). |
 | `allow service cloudEvents to use stream-push in compartment id <monitoring compartment>` (policy `symbol-events-policy`) | Lets the OCI Events service write matching events into the stream (`PutMessages` only). A service principal statement, so no network-source condition. |
+| `allow any-user to use stream-push in compartment id <monitoring compartment> where all {request.principal.type='serviceconnector', target.stream.id='<Symbol stream>', request.principal.compartment.id='<monitoring compartment>'}` (policy `symbol-audit-policy`, only when `forward_audit_events` is true) | Lets service connectors of that compartment, and nothing else, write into the Symbol stream. `any-user` is how OCI names a resource principal; the three conditions exclude every person and every other service. |
+
+Audit log (`forward_audit_events`, on by default): the connector `symbol-audit-connector`
+copies the tenancy's Audit log to the Symbol stream. Audit records name the caller, the
+operation and the resource, and carry the caller's IP address. Only the region of the
+stack is covered. Reads are in the log too; Symbol drops them on receipt. The records stay
+24 hours in the stream, billed by OCI Streaming on volume.
 
 Cloud Guard (only when `create_cloud_guard = auto` and Cloud Guard is disabled, or enabled
 with no target at all): Cloud Guard is enabled with the home region as reporting region,
@@ -53,14 +60,15 @@ recipes (configuration detector, activity detector, responder). These are create
 
 ## security: `symbol-observability-policy` (part)
 
-Scope `<S>` = `tenancy`, or `compartment id <scan_compartment_id>` if you set one.
+Scope `<S>` = `tenancy`, or `compartment id <scan_compartment_id>` if you set one. Rows that
+say `in tenancy` stay there: those resources only exist at the tenancy root.
 
-| Statement | Reason (CIS OCI Foundations checks) |
+| Statement | Reason (compliance checks and asset inventory) |
 |---|---|
-| `allow group symbol-observability to inspect compartments in <S> <C>` | Enumerate compartments to scan |
-| `allow group symbol-observability to inspect groups in <S> <C>` | Admin group membership checks |
-| `allow group symbol-observability to inspect policies in <S> <C>` | Over-broad policy checks |
-| `allow group symbol-observability to read users in <S> <C>` | MFA, API key age and credential checks |
+| `allow group symbol-observability to inspect compartments in tenancy <C>` | Enumerate compartments to scan |
+| `allow group symbol-observability to inspect groups in tenancy <C>` | Admin group membership checks |
+| `allow group symbol-observability to inspect policies in tenancy <C>` | Over-broad policy checks |
+| `allow group symbol-observability to read users in tenancy <C>` | MFA, API key age and credential checks |
 | `allow group symbol-observability to inspect virtual-network-family in <S> <C>` | Security lists / NSGs open to 0.0.0.0/0 |
 | `allow group symbol-observability to inspect instance-family in <S> <C>` | Instance metadata service, boot volume encryption flags |
 | `allow group symbol-observability to inspect volume-family in <S> <C>` | Volume encryption (CMK) |
@@ -69,13 +77,19 @@ Scope `<S>` = `tenancy`, or `compartment id <scan_compartment_id>` if you set on
 | `allow group symbol-observability to read log-groups in <S> <C>` | Logging configuration |
 | `allow group symbol-observability to inspect alarms in <S> <C>` | Monitoring/alerting checks |
 | `allow group symbol-observability to inspect tag-namespaces in <S> <C>` | Tagging governance |
-| `allow group symbol-observability to inspect usage-budgets in <S> <C>` | Budget presence |
+| `allow group symbol-observability to inspect usage-budgets in tenancy <C>` | Budget presence |
 | `allow group symbol-observability to inspect vaults in <S> <C>` | Vault presence |
 | `allow group symbol-observability to inspect keys in <S> <C>` | Key rotation checks |
-| `allow group symbol-observability to read cloud-guard-family in <S> <C>` | Cloud Guard enabled check (deduplicated with monitoring) |
-
-Users and groups only exist in the root compartment. With a compartment scope, the identity
-checks return no data.
+| `allow group symbol-observability to read cloud-guard-family in tenancy <C>` | Cloud Guard enabled check (deduplicated with monitoring) |
+| `allow group symbol-observability to inspect dynamic-groups in tenancy <C>` | Dynamic group checks |
+| `allow group symbol-observability to inspect domains in tenancy <C>` | Identity domain checks |
+| `allow group symbol-observability to inspect authentication-policies in tenancy <C>` | Password policy checks |
+| `allow group symbol-observability to inspect secret-family in <S> <C>` | Secret rotation and expiry. Names and dates only: `inspect` cannot read a secret's value. |
+| `allow group symbol-observability to read metrics in <S> <C>` | Monitoring checks |
+| `allow group symbol-observability to inspect load-balancers in <S> <C>` | Load balancer exposure and TLS |
+| `allow group symbol-observability to inspect cloudevents-rules in <S> <C>` | Notification rules on identity and network changes |
+| `allow group symbol-observability to inspect ons-topics in <S> <C>` | Notification topics |
+| `allow group symbol-observability to inspect all-resources in <S> <C>` | Cloud asset inventory (Resource Search). Names and metadata, not contents. |
 
 ## Notes
 

@@ -8,7 +8,7 @@
 
 title: "Symbol Cloud Connect for OCI"
 description: "Connects this OCI tenancy to Symbol: user sign-in, FinOps, Monitoring and Security scanning. Only public material comes in; only identifiers go out."
-stackDescription: "Symbol Cloud Connect (symbol-cloud-connect, oci-v1.1.0). Destroy this stack to revoke Symbol's access."
+stackDescription: "Symbol Cloud Connect (symbol-cloud-connect, oci-v1.2.0). Destroy this stack to revoke Symbol's access."
 informationalText: "Review the Plan before applying: every resource and policy statement is listed. When the Apply job succeeds, copy the connection code from the Application information tab into Symbol."
 schemaVersion: 1.1.0
 version: "20261021"
@@ -42,6 +42,7 @@ variableGroups:
       - ${identity_domain_id}
       - ${monitoring_compartment_id}
       - ${create_cloud_guard}
+      - ${forward_audit_events}
       - ${extra_event_types}
       - ${scan_compartment_id}
       - ${service_user_email_domain}
@@ -242,6 +243,13 @@ variables:
     required: true
     visible: ${enable_monitoring}
 
+  forward_audit_events:
+    type: boolean
+    title: "Send the Audit log to Symbol"
+    description: "Shows who changed what in Symbol. Creates a service connector from the tenancy's Audit log (this region) to the Symbol stream. Untick to send only Cloud Guard problems and compartment changes."
+    default: true
+    visible: ${enable_monitoring}
+
   extra_event_types:
     type: array
     title: "Additional event types (optional)"
@@ -266,7 +274,7 @@ variables:
   scan_compartment_id:
     type: oci:identity:compartment:id
     title: "Limit security scanning to a compartment (optional)"
-    description: "Leave empty to scan the whole tenancy. Identity checks (users, groups) need the whole tenancy."
+    description: "Leave empty to scan the whole tenancy. Users, groups, policies, budgets and Cloud Guard are always read at the tenancy: they only exist there."
     visible: ${enable_security}
 
   # --- Injected -----------------------------------------------------------------

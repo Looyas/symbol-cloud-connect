@@ -84,6 +84,7 @@ output "symbol_connection_summary" {
     %{~endif}
     %{~if var.enable_monitoring}
     Monitoring: stream symbol-monitoring-stream in ${module.monitoring[0].stream_region}, rule symbol-monitoring-rule, policy symbol-events-policy.
+      Audit log: ${module.monitoring[0].audit_forwarded ? "sent to the stream by symbol-audit-connector (region ${module.monitoring[0].stream_region} only)" : "not sent (forward_audit_events = false)"}.
       Cloud Guard: ${module.monitoring[0].cloud_guard_status}, reporting region ${coalesce(module.monitoring[0].cloud_guard_reporting_region, "n/a")}${module.monitoring[0].cloud_guard_managed_by_symbol ? " (enabled by this stack)" : " (left unchanged)"}.
     %{~endif}
     %{~if var.enable_security}

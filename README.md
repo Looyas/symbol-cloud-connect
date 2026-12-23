@@ -9,8 +9,8 @@ certificates and egress IPs. Only identifiers come out: the **connection code**.
 |---|---|---|
 | `signin` | Confidential app **Symbol Integration** (no admin role) and Identity Propagation Trust **Symbol-Trust** in the identity domain you choose | Users sign in to Symbol with their OCI account and act with **their own** OCI permissions |
 | `finops` | Service user and group `symbol-finops`, an API key (public half from Symbol), policy `symbol-finops-policy` | Cost reports, inventory, Cloud Advisor recommendations |
-| `monitoring` | Stream pool, stream and Events rule `symbol-monitoring-*`, policy `symbol-events-policy`, Cloud Guard **only if it is not already in use** | Cloud Guard problems in Symbol; compartment changes refresh access scope's tree |
-| `security` | Read/inspect statements for `symbol-observability` | CIS security scan |
+| `monitoring` | Stream pool, stream and Events rule `symbol-monitoring-*`, policy `symbol-events-policy`, service connector `symbol-audit-connector` with policy `symbol-audit-policy` (optional, on by default), Cloud Guard **only if it is not already in use** | Cloud Guard problems and who changed what in Symbol; compartment changes refresh access scope's tree |
+| `security` | Read/inspect statements for `symbol-observability` | Compliance scan and cloud asset inventory |
 
 Service identities (`symbol-finops`, `symbol-observability`) are **API-key-only users** in your
 Default identity domain: no password and no console access. Each gets a primary email
@@ -35,7 +35,7 @@ egress IPs**, through the network source `symbol`. Every statement is listed in
 1. **Stack information.** Check that the zip comes from `github.com/Looyas/symbol-cloud-connect/releases/download/oci-vX.Y.Z/…`. You can compare its SHA-256 with the one Symbol and the GitHub release show.
 2. **Configure variables.**
    - *Symbol (pre-filled - do not change):* the link fills these in. If you change them, Symbol rejects the connection code.
-   - *Your tenancy:* the identity domain your users sign in with (for sign-in), the compartment for the monitoring stream (empty means root), an optional compartment to limit security scanning, and the Cloud Guard behaviour.
+   - *Your tenancy:* the identity domain your users sign in with (for sign-in), the compartment for the monitoring stream (empty means root), an optional compartment to limit security scanning, the Cloud Guard behaviour, and whether the Audit log is sent to Symbol.
 3. **Plan.** Review it before applying (see below).
 4. **Apply.** The job runs with your permissions and is recorded in OCI Audit. It takes about 2 to 5 minutes.
 5. **Outputs** (*Application information* tab): copy **Symbol connection code** (`SYMBOL-OCI-1.…`) and paste it into Symbol.

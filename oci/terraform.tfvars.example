@@ -28,4 +28,5 @@ identity_domain_id        = "ocid1.domain.oc1..aaaaaaaaexampledomain000000000000
 monitoring_compartment_id = ""
 scan_compartment_id       = ""
 extra_event_types         = []
+forward_audit_events      = true
 create_cloud_guard        = "auto"

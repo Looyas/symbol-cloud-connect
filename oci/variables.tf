@@ -80,7 +80,7 @@ variable "setup_session_id" {
 
 variable "template_version" {
   type        = string
-  default     = "oci-v1.1.0"
+  default     = "oci-v1.2.0"
   description = "Version of this template. Hard-coded to the release; scripts/package.sh refuses to build if it differs from the tag."
 
   validation {
@@ -305,6 +305,12 @@ variable "extra_event_types" {
     condition     = alltrue([for e in var.extra_event_types : can(regex("^com\\.oraclecloud\\.[a-z0-9]+(\\.[a-z0-9_-]+)+$", e))])
     error_message = "Each extra_event_types entry must be an OCI event type such as com.oraclecloud.cloudguard.problemdismissed."
   }
+}
+
+variable "forward_audit_events" {
+  type        = bool
+  default     = true
+  description = "Monitoring only. Send the tenancy's Audit log (who changed what) of the stack region to the Symbol stream through a service connector. Reads are dropped by Symbol. Set to false to keep only Cloud Guard problems and compartment changes."
 }
 
 variable "prepare_removal" {

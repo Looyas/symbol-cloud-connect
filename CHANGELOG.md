@@ -4,6 +4,30 @@ Template versions follow `oci-v<MAJOR>.<MINOR>.<PATCH>`. Releases are immutable;
 publishes `symbol-oci-stack-vX.Y.Z.zip` and its SHA-256. Any change to a policy statement
 is listed here under **Permissions**.
 
+## oci-v1.2.0
+
+### Added
+- **monitoring**: the tenancy's Audit log (stack region) is sent to the Symbol stream by the
+  service connector `symbol-audit-connector`, so Symbol can show who changed what. Turn it
+  off with `forward_audit_events = false`.
+- **security**: the reads the compliance checks and the cloud asset inventory need.
+
+### Changed
+- **security**: with a scan compartment, users, groups, policies, budgets, compartments and
+  Cloud Guard are read at the tenancy. They only exist there, so the compartment-scoped
+  grants returned no data.
+
+### Permissions
+- New policy `symbol-audit-policy`: `use stream-push` for service connectors of the
+  monitoring compartment, into the Symbol stream only.
+- `symbol-observability`: `inspect dynamic-groups`, `inspect domains`,
+  `inspect authentication-policies` (tenancy); `inspect secret-family`, `read metrics`,
+  `inspect load-balancers`, `inspect cloudevents-rules`, `inspect ons-topics`,
+  `inspect all-resources` (scan scope).
+- `symbol-observability`, only when a scan compartment is set: `inspect compartments`,
+  `inspect groups`, `inspect policies`, `read users`, `inspect usage-budgets` and
+  `read cloud-guard-family` move from that compartment to the tenancy.
+
 ## oci-v1.1.0
 
 ### Added
